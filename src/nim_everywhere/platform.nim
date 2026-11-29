@@ -199,8 +199,43 @@ proc nowUnixMillis*(clock: Clock): int64 =
   else:
     (getTime().toUnixFloat() * 1000).int64
 
+when defined(js):
+  proc jsonSyntaxErrorMessage(text: cstring): cstring {.importjs: """
+    (function (t) {
+      try { JSON.parse(t); return null; }
+      catch (e) { if (e instanceof SyntaxError) return e.message; throw e; }
+    })(#)""".}
+    ## The message of the ``SyntaxError`` ``JSON.parse`` throws for ``text``,
+    ## or nil when ``text`` parses. Any other error ``JSON.parse`` throws
+    ## propagates.
+
 proc parseJsonText*(text: string): JsonNode =
-  parseJson(text)
+  ## Parses ``text`` as one JSON document. A malformed document raises
+  ## ``JsonParsingError`` on every backend, so one ``except JsonParsingError``
+  ## handles it everywhere.
+  ##
+  ## ``std/json``'s ``parseJson`` raises ``JsonParsingError`` natively, but on
+  ## the JS backend it calls ``JSON.parse``, which reports a malformed
+  ## document by throwing a JavaScript ``SyntaxError``
+  ## (https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse#exceptions).
+  ## That is a foreign exception, which ``except JsonParsingError`` does not
+  ## catch, so it is translated here. Only a ``SyntaxError`` is: anything
+  ## else propagates unchanged.
+  when defined(js):
+    # A bare `except` is the form that catches a foreign exception under
+    # `nim js`, `nim check` and `nim doc` alike: `except` on the imported
+    # `SyntaxError` type compiles only under `nim js`. Which error it was is
+    # then asked of `JSON.parse` itself, on the failure path only, so a
+    # document that parses is parsed once.
+    try:
+      result = parseJson(text)
+    except:
+      let problem = jsonSyntaxErrorMessage(text.cstring)
+      if problem.isNil:
+        raise
+      raise newException(JsonParsingError, $problem)
+  else:
+    result = parseJson(text)
 
 proc toJsonText*(node: JsonNode): string =
   $node

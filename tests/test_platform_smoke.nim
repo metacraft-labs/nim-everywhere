@@ -39,6 +39,19 @@ suite "nim_everywhere_native_and_js_platform_smoke":
     loop.runOnce()
     check fired
 
+  test "a malformed JSON document raises JsonParsingError on every backend":
+    # On JS the parse is JSON.parse, which throws a JavaScript SyntaxError;
+    # the seam must report it as the same Nim exception native code raises.
+    for malformed in ["not json", "{\"open\":", ""]:
+      var message = ""
+      try:
+        discard parseJsonText(malformed)
+      except JsonParsingError as error:
+        message = error.msg
+      check message.len > 0
+    # A well-formed document after a malformed one still parses.
+    check parseJsonText("[1]")[0].getInt() == 1
+
   test "filesystem seam compiles on native and JS":
     let mem = memoryFileSystem([("config.json", """{"enabled":true}""")])
     check mem.exists("config.json")
