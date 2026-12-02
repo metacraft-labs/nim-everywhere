@@ -1,18 +1,12 @@
 name: CI (reprobuild)
 
-# Additive side-by-side CI run that re-plays the project's
-# deterministic dev env through reprobuild instead of `nix develop` or
-# `env.ps1`. Runs alongside the existing `ci.yml` (`nix`) and any
-# `windows-build.yml` (`windows-diy`) entries so regressions in either
-# of the older paths still gate merges — see
-# `codetracer-specs/Repo-Requirements.md` §2.9 and
-# `metacraft-dev-guidelines/policies/ci-shared-dev-env.md` §4 for the
-# rollout shape.
+# Builds and tests the project through reprobuild on every supported
+# host: `repro build` and `repro test`, which are what `just build` and
+# `just test` run. `ci.yml` keeps the jobs that are not the test suite (lint,
+# `nix build`); a `just test` job there would repeat this workflow.
 #
-# The `setup-dev-env` composite action accepts `env-flavor: reprobuild`
-# (target state per the policy). When the action's reprobuild branch
-# lands, this workflow exercises it end-to-end on every supported
-# host without any other repo-side change.
+# The dev env comes from the `setup-dev-env` composite action with
+# `env-flavor: reprobuild`.
 
 on:
   push:
@@ -185,6 +179,14 @@ jobs:
         shell: pwsh
         run: dev-exec powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .github/scripts/windows-native-provenance.ps1
 
+      # The graph's JavaScript legs run `node` (repro.nim declares it), and on
+      # Windows the path-mode resolver finds it only once this step has
+      # published it, so it runs before `repro build`.
+      - name: Provision the owning native Windows Node
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/scripts/setup-native-node.ps1
+
       - name: Refresh authentication before repro build
         uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
         with:
@@ -193,10 +195,8 @@ jobs:
           owner: metacraft-labs
 
       - name: repro build
-        # Builds the conventional `build` collection declared in
-        # `repro.nim`. Verifies the primary shipping artefact (the
-        # recorder binary or extension) materialises through the
-        # reprobuild engine identically to `just build`.
+        # Builds every collection in `repro.nim` except the test, bench and
+        # lint ones: the test binaries and the JavaScript outputs.
         run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || '' }}
 
       - name: Refresh authentication before repro test
@@ -210,7 +210,11 @@ jobs:
         # Materialises the `test` collection.
         run: dev-exec repro test ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || '' }}
 
-      - name: Bind the same selected native Nim for x64 crosschecks
+      - name: Bind the action-selected native Windows Nim
+        # Kept after the `just` cross-checks were removed: besides binding the
+        # selected Nim, this step refuses a Windows Nim whose identity is not
+        # one of the reviewed digests recorded in the script. Retiring that
+        # gate is a separate, human decision.
         if: runner.os == 'Windows' && matrix.arch == 'x64'
         shell: pwsh
         env:
@@ -218,33 +222,8 @@ jobs:
           REPRO_ORIGIN: ${{ steps.dev-env.outputs.repro-origin }}
         run: ./.github/scripts/bind-selected-native-nim.ps1
 
-      - name: Provision the owning native Windows Node
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./.github/scripts/setup-native-node.ps1
-
-      - name: Refresh authentication before just build (cross-check)
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
-      - name: just build (cross-check)
-        # Re-runs the legacy `just build` path inside the same env so
-        # we catch silent divergences between `repro build` outputs
-        # and what the dev shell + Justfile produce today.
-        run: dev-exec just build
-
-      - name: Refresh authentication before just test (cross-check)
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
-      - name: just test (cross-check)
-        run: dev-exec just test
+      # `just build` / `just test` are `repro build` / `repro test`, the two
+      # steps above, so there is no `just` cross-check after them.
 
       - name: Observe native Windows timer clocks after failure
         if: failure() && runner.os == 'Windows' && matrix.arch == 'x64'
@@ -281,11 +260,6 @@ jobs:
       # fails earlier than x64, and x64 fails for an unrelated project-level reason
       # (`cannot open file: results`, codetracer_ct_print.nim(24, 8)). These
       # artifacts are the only way to find out why any of it actually fails.
-      - name: Original native build comparison after Windows failure
-        if: failure() && runner.os == 'Windows'
-        # Supplementary comparison only; the original monitored failure remains.
-        run: dev-exec just build
-
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v4

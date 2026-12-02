@@ -18,3 +18,7 @@ tests/macro_sourcemap_*.json
 
 # Dev-shell node_modules link (store path; never committed)
 node_modules
+
+# Outputs the repro graph declares (repro.nim): test binaries, their
+# nimcaches and the JavaScript outputs `just build` / `just test` write.
+/build/

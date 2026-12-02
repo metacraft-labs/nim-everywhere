@@ -1,7 +1,16 @@
 alias t := test
 alias fmt := format
 
-build: build-native build-js
+# The two standard entry points go through the build graph in repro.nim,
+# which carries every leg the direct recipes below run: the native default
+# backend, the -d:asyncBackend matrix (asyncdispatch, none, nginx, and the
+# chronos probe), the crypto-library override, build-js, and the whole of
+# test-js (the gate, the browser-response and HTTP-projection fixtures, their
+# guard scripts and mutation runners). The direct recipes stay for running
+# one slice by hand. A bare `repro build` builds the test binaries and JS
+# outputs, which is what CI builds.
+build:
+    repro build
 
 build-native:
     nim c --path:src tests/test_platform_smoke.nim
@@ -17,7 +26,8 @@ build-js:
     nim js --path:src tests/test_async_http.nim
     nim js --path:src tests/test_rs256.nim
 
-test: test-native test-js test-async-matrix test-time-matrix
+test:
+    repro test
 
 test-native:
     nim c -r --path:src tests/test_backend_hook.nim
@@ -72,7 +82,7 @@ test-async-none:
 
 test-async-matrix: test-async-nginx test-async-default test-async-asyncdispatch test-async-chronos test-async-none
 
-# Time-facade matrix — NE-Time-M0. Exercises the expanded time facade
+# Time-facade matrix. Exercises the expanded time facade
 # (monotonicNowMs, withTimeout, scheduleAt, scheduleEvery, cancelTimer)
 # under every supported native backend. Mirrors the structure of
 # `test-async-*` above; chronos is gated behind a `nim check` probe
@@ -96,7 +106,7 @@ test-time-facade-none:
 
 test-time-matrix: test-time-facade-default test-time-facade-asyncdispatch test-time-facade-chronos test-time-facade-none
 
-# NE-Time-Fork-Chronos hook recipes.
+# chronos clock-injection-hook recipes.
 #
 # Local dev recipes; requires `~/metacraft/nim-chronos` clone on the
 # `clock-injection-hook` branch. Not wired into the umbrella `test`
@@ -120,7 +130,7 @@ test-time-facade-chronos-hook:
       echo "[test-time-facade-chronos-hook] chronos hook not available; skipping"; \
     fi
 
-# NE-Time-Fork-Asyncdispatch hook recipes.
+# asyncdispatch clock-injection-hook recipes.
 #
 # Local dev recipes; requires `~/metacraft/codetracer-nim` clone on the
 # `clock-injection-hook` branch (the Nim fork carrying the patched
