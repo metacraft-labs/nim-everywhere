@@ -258,11 +258,24 @@ proc withTimeout*[T](fut: PlatformFuture[T]; ms: int): PlatformFuture[Option[T]]
 # scheduleAt / scheduleEvery / cancelTimer — timer primitives.
 # ---------------------------------------------------------------------------
 
+proc guarded(handle: TimerHandle; cb: proc()): proc() =
+  ## The callback every one-shot path hands to its queue: it runs `cb`
+  ## unless the handle was cancelled first. One shared shape keeps the JS
+  ## output to a single closure environment for all of them.
+  result = proc() =
+    if not handle.cancelled:
+      cb()
+
+when defined(js):
+  # The browser's own primitives, called directly: a page that schedules a
+  # timer links neither a Promise nor std/asyncjs's callback
+  # machinery (see "Size" in the documentation of `scheduleAtRaw`).
+  proc jsSetTimeout(cb: proc(); ms: int) {.importjs: "setTimeout(#, #)".}
+
 proc scheduleAtRaw*(access: RawBackendAccess; afterMs: int; cb: proc()): TimerHandle {.tags: [RawNondet].} =
   ## One-shot timer. `cb` fires `afterMs` milliseconds after the call
   ## site. Under fake time, fires when `advance(...)` crosses the target
-  ## tick. Under real time, fires after a `sleepFor(afterMs)` completes
-  ## on the backend.
+  ## tick. Under real time, fires from the backend's own timer.
   ##
   ## Returns a `TimerHandle` callers can pass to `cancelTimer` to
   ## prevent the firing.
@@ -271,22 +284,26 @@ proc scheduleAtRaw*(access: RawBackendAccess; afterMs: int; cb: proc()): TimerHa
   ## firing happens *within* the same `advance(...)` call rather than
   ## bouncing through the backend's `addCallback` queue (which would
   ## defer firing until the next `drainPlatformCallbacks`). Under real
-  ## time we funnel through `sleepFor` so the backend's native timer
-  ## drives the firing.
+  ## time on JS this is `setTimeout` itself; on the native backends it is
+  ## `sleepFor`'s backend sleep, whose completion runs the callback.
+  ##
+  ## Size: on JS the real path calls `setTimeout` directly instead of going
+  ## through `sleepFor`'s Promise and `onCompleteVoid`, so a page that only
+  ## schedules timers does not link the Promise / callback-list machinery.
   {.cast(tags: []).}:
-    let handle = TimerHandle(cancelled: false)
+    let handle = TimerHandle()
+    let run = guarded(handle, cb)
     let fake = currentFakeContext()
     if fake != nil:
-      fake.schedule(afterMs, proc() =
-        if not handle.cancelled:
-          cb())
+      fake.schedule(afterMs, run)
     else:
-      let slept = sleepForRaw(rawBackendAccess, afterMs)
-      slept.onCompleteVoid(
-        onSuccess = proc() =
-          if not handle.cancelled:
-            cb(),
-        onError = proc(msg: string) = discard)
+      when defined(js):
+        jsSetTimeout(run, afterMs)
+      else:
+        let slept = sleepForRaw(rawBackendAccess, afterMs)
+        slept.onCompleteVoid(
+          onSuccess = run,
+          onError = proc(msg: string) = discard)
     handle
 
 when defined(isonimStrictNondet):
@@ -300,8 +317,7 @@ proc scheduleAt*(afterMs: int; cb: proc()): TimerHandle =
   if currentFakeContext() == nil and currentBackendHook != nil and
       currentBackendHook.schedule != nil:
     let handle = TimerHandle()
-    handle.cancelBackend = currentBackendHook.schedule(afterMs, proc() =
-      if not handle.cancelled: cb())
+    handle.cancelBackend = currentBackendHook.schedule(afterMs, guarded(handle, cb))
     return handle
   scheduleAtRaw(rawBackendAccess, afterMs, cb)
 
