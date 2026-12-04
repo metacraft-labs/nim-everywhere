@@ -20,6 +20,14 @@
 ## implemented by tagging each entry with a monotonically-increasing
 ## sequence number and using it as the tie-breaker during sort.
 ##
+## Microtasks: the context also keeps a FIFO microtask queue
+## (`scheduleMicrotask`, fed by `nim_everywhere/time.scheduleMicrotask` while
+## the context is installed). `runMicrotasks()` runs it to empty, cascades
+## included, and fires no timer. `runPending()` and `advance(ms)` run it
+## first (`advance` before the clock moves) and again after every timer
+## callback they fire, which is what a browser does between two tasks: a
+## microtask runs before any timer that has not fired yet.
+##
 ## Nesting: `install` stores the previously-installed context (if any) so
 ## a later `uninstall` can restore it. This makes it safe for one test
 ## helper to install a context and call into another helper that
@@ -38,6 +46,8 @@ type
     scheduled*: seq[ScheduledEntry]
     sequence*: int
     prior: FakeAsyncContext
+    microtasks*: seq[proc() {.closure.}]
+      ## Queued microtasks, oldest first (see the module documentation).
 
 # Per-thread storage of the currently-installed context. A nil value means
 # "no fake context is installed for this thread" — sleepFor falls through
@@ -103,6 +113,22 @@ proc schedule*(ctx: FakeAsyncContext; afterMs: int; callback: proc() {.closure.}
   ctx.sequence += 1
   ctx.scheduled.add(entry)
 
+proc scheduleMicrotask*(ctx: FakeAsyncContext; callback: proc() {.closure.}) =
+  ## Queue `callback` on the context's microtask queue. It runs at the next
+  ## `runMicrotasks`, `runPending` or `advance`, before any timer.
+  ctx.microtasks.add(callback)
+
+proc runMicrotasks*(ctx: FakeAsyncContext) =
+  ## Run the microtask queue to empty, in FIFO order. A microtask queued by a
+  ## running one runs in the same call. No timer fires. An exception leaving
+  ## a microtask propagates; the microtasks queued after it stay queued for
+  ## the next drain. Each entry is removed before it runs, so a nested call
+  ## (a microtask that drains the queue itself) sees a consistent queue.
+  while ctx.microtasks.len > 0:
+    let callback = ctx.microtasks[0]
+    ctx.microtasks.delete(0)
+    callback()
+
 proc cmpEntries(a, b: ScheduledEntry): int =
   if a.firesAtMs < b.firesAtMs: -1
   elif a.firesAtMs > b.firesAtMs: 1
@@ -113,7 +139,9 @@ proc cmpEntries(a, b: ScheduledEntry): int =
 proc drainAtOrBeforeNow(ctx: FakeAsyncContext) =
   ## Fire all callbacks whose `firesAtMs <= ctx.nowMs`, in stable order.
   ## Newly-scheduled callbacks (added while a callback runs) are picked
-  ## up on the next iteration of the outer loop if they qualify.
+  ## up on the next iteration of the outer loop if they qualify. The
+  ## microtask queue runs before the first timer and after each one.
+  ctx.runMicrotasks()
   while true:
     if ctx.scheduled.len == 0:
       break
@@ -123,10 +151,13 @@ proc drainAtOrBeforeNow(ctx: FakeAsyncContext) =
     let entry = ctx.scheduled[0]
     ctx.scheduled.delete(0)
     entry.callback()
+    ctx.runMicrotasks()
 
 proc advance*(ctx: FakeAsyncContext; ms: int) =
   ## Advance simulated time by `ms` milliseconds and fire every callback
-  ## scheduled at or before the new `nowMs`, in stable order.
+  ## scheduled at or before the new `nowMs`, in stable order. Microtasks
+  ## already queued run first, at the time they were queued at.
+  ctx.runMicrotasks()
   ctx.nowMs += ms.int64
   ctx.drainAtOrBeforeNow()
 

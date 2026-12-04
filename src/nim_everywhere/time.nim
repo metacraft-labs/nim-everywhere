@@ -11,6 +11,8 @@
 ##   scheduleAt(afterMs, cb) — one-shot timer with cancellation.
 ##   scheduleEvery(ms, cb)   — periodic timer with cancellation.
 ##   cancelTimer(handle)     — stop pending firings; idempotent.
+##   scheduleMicrotask(cb)   — run once after the current turn, before any
+##                             timer (FIFO; cancellable like a timer).
 ##
 ## All primitives route through `FakeAsyncContext` when one is installed
 ## on the current thread; otherwise they fall through to the backend's
@@ -268,9 +270,10 @@ proc guarded(handle: TimerHandle; cb: proc()): proc() =
 
 when defined(js):
   # The browser's own primitives, called directly: a page that schedules a
-  # timer links neither a Promise nor std/asyncjs's callback
+  # timer or a microtask links neither a Promise nor std/asyncjs's callback
   # machinery (see "Size" in the documentation of `scheduleAtRaw`).
   proc jsSetTimeout(cb: proc(); ms: int) {.importjs: "setTimeout(#, #)".}
+  proc jsQueueMicrotask(cb: proc()) {.importjs: "queueMicrotask(#)".}
 
 proc scheduleAtRaw*(access: RawBackendAccess; afterMs: int; cb: proc()): TimerHandle {.tags: [RawNondet].} =
   ## One-shot timer. `cb` fires `afterMs` milliseconds after the call
@@ -320,6 +323,143 @@ proc scheduleAt*(afterMs: int; cb: proc()): TimerHandle =
     handle.cancelBackend = currentBackendHook.schedule(afterMs, guarded(handle, cb))
     return handle
   scheduleAtRaw(rawBackendAccess, afterMs, cb)
+
+# ---------------------------------------------------------------------------
+# scheduleMicrotask — run soon: after the current turn, before any timer.
+# ---------------------------------------------------------------------------
+
+when not defined(js) and asyncBackend in ["", "asyncdispatch", "nginx", "chronos"]:
+  import std/deques
+
+  # The native microtask queue: one FIFO per thread, drained by a single
+  # dispatcher callback. That callback goes to the FRONT of the dispatcher's
+  # run-soon queue. A due timer reaches that queue at its back (the timer
+  # completes its future, whose callbacks are queued with `callSoon`, i.e.
+  # `addLast`), so the drain runs before it, whether the microtask was queued
+  # from top-level code (the next poll's timers are queued behind it) or
+  # from a dispatcher callback (it runs right after that callback, ahead of
+  # the callbacks the same poll already released). This is the browser's
+  # "microtask checkpoint after each task".
+  var nativeMicrotasks {.threadvar.}: Deque[proc()]
+  var nativeDrainQueued {.threadvar.}: bool
+    ## A drain callback is on the dispatcher's queue, or running. While it
+    ## runs, a microtask queued by a microtask joins the same drain.
+
+  when asyncBackend == "chronos":
+    # Called from the drain, a chronos callback, which may not raise.
+    proc queueNativeDrain() {.gcsafe, raises: [].}
+  else:
+    proc queueNativeDrain() {.gcsafe.}
+
+  when asyncBackend == "chronos":
+    proc drainNativeMicrotasks(arg: pointer) {.gcsafe, raises: [].} =
+      ## chronos dispatcher callbacks may not raise, so a CatchableError
+      ## leaving a microtask is dropped, as `onComplete`'s trampoline drops
+      ## one leaving a timer callback, and the next microtask runs. A Defect
+      ## propagates, with the rest of the queue left for the next drain.
+      {.cast(gcsafe).}:
+        try:
+          while nativeMicrotasks.len > 0:
+            let cb = nativeMicrotasks.popFirst()
+            {.push warning[BareExcept]: off.}
+            try:
+              cb()
+            except CatchableError:
+              discard
+            except Defect as defect:
+              raise defect
+            except Exception:
+              discard
+            {.pop.}
+        finally:
+          nativeDrainQueued = false
+          if nativeMicrotasks.len > 0:
+            queueNativeDrain()
+  else:
+    proc drainNativeMicrotasks() {.gcsafe.} =
+      ## An exception leaving a microtask propagates out of the dispatcher
+      ## (and so out of `poll` / `drainPlatformCallbacks`); the microtasks
+      ## after it are put back at the front, to run on the next turn before
+      ## any timer.
+      {.cast(gcsafe).}:
+        try:
+          while nativeMicrotasks.len > 0:
+            let cb = nativeMicrotasks.popFirst()
+            cb()
+        finally:
+          nativeDrainQueued = false
+          if nativeMicrotasks.len > 0:
+            queueNativeDrain()
+
+  proc queueNativeDrain() =
+    ## Put the drain callback at the front of the dispatcher's run-soon
+    ## queue, unless one is already there or running.
+    if nativeDrainQueued:
+      return
+    nativeDrainQueued = true
+    when asyncBackend == "chronos":
+      getThreadDispatcher().callbacks.addFirst(
+        AsyncCallback(function: drainNativeMicrotasks, udata: nil))
+    else:
+      getGlobalDispatcher().callbacks.addFirst(drainNativeMicrotasks)
+
+proc scheduleMicrotaskRaw*(access: RawBackendAccess; cb: proc()): TimerHandle {.tags: [RawNondet].} =
+  ## Queue `cb` to run once, after the current synchronous turn and before
+  ## any timer, without consulting the platform backend hook (so a hook can
+  ## delegate here without recursion). An installed `FakeAsyncContext` still
+  ## takes it, on its microtask queue. Otherwise:
+  ##
+  ##   - JS: `queueMicrotask` (https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#microtask-queuing);
+  ##   - asyncdispatch / nginx / chronos: the thread's microtask queue,
+  ##     drained by one callback at the front of the dispatcher's run-soon
+  ##     queue, so it runs at the next poll (or right after the dispatcher
+  ##     callback that is running) and before any timer callback;
+  ##   - none: raises a `Defect`, as `sleepFor` does: with no event loop
+  ##     nothing could ever run the queue.
+  ##
+  ## Microtasks run in FIFO order; one queued by a running microtask runs in
+  ## the same drain. `cancelTimer` on the handle stops a microtask that has
+  ## not run.
+  {.cast(tags: []).}:
+    let handle = TimerHandle()
+    let run = guarded(handle, cb)
+    let fake = currentFakeContext()
+    if fake != nil:
+      fake.scheduleMicrotask(run)
+    else:
+      when defined(js):
+        jsQueueMicrotask(run)
+      elif asyncBackend == "none":
+        raise newException(Defect,
+          "scheduleMicrotask without an installed FakeAsyncContext requires an " &
+          "event loop; build with -d:asyncBackend=asyncdispatch|chronos, or " &
+          "install a FakeAsyncContext for deterministic tests")
+      else:
+        nativeMicrotasks.addLast(run)
+        queueNativeDrain()
+    handle
+
+proc scheduleMicrotask*(cb: proc()): TimerHandle =
+  ## Queue `cb` to run once, after the current synchronous turn and before
+  ## any timer (including a `scheduleAt(0, ...)` scheduled earlier), in FIFO
+  ## order with the other microtasks. Returns a handle for `cancelTimer`.
+  ##
+  ## Routes like `scheduleAt`: an installed `FakeAsyncContext` first (its
+  ## microtask queue, run by `runMicrotasks` / `runPending` / `advance`
+  ## before any timer); then an installed `PlatformBackendHook`, through its
+  ## `microtask` entry, or, for a hook that only has `schedule`, as a 0 ms
+  ## timer of the hook (a hook that virtualises time keeps every callback);
+  ## then the real backend (`scheduleMicrotaskRaw`).
+  if currentFakeContext() == nil and currentBackendHook != nil:
+    let hook = currentBackendHook
+    if hook.microtask != nil or hook.schedule != nil:
+      let handle = TimerHandle()
+      let run = guarded(handle, cb)
+      handle.cancelBackend =
+        if hook.microtask != nil: hook.microtask(run)
+        else: hook.schedule(0, run)
+      return handle
+  scheduleMicrotaskRaw(rawBackendAccess, cb)
 
 proc scheduleEvery*(intervalMs: int; cb: proc()): TimerHandle =
   ## Periodic timer. `cb` fires every `intervalMs` until cancelled.

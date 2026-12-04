@@ -6,6 +6,10 @@ type PlatformBackendHook* = ref object
   monotonicNowMs*: proc(): int64
   schedule*: proc(afterMs: int; cb: proc()): proc()
   fetch*: proc(request: HttpRequest): PlatformFuture[HttpResponse]
+  microtask*: proc(cb: proc()): proc()
+    ## Optional. Queues `cb` as a microtask and returns its cancel procedure.
+    ## Without it, `scheduleMicrotask` gives a hook that has `schedule` a
+    ## 0 ms timer, so a hook that virtualises time keeps every callback.
 
 var currentBackendHook* {.threadvar.}: PlatformBackendHook
 
