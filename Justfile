@@ -19,6 +19,7 @@ build-native:
     nim c --path:src tests/test_fake_time.nim
     nim c --path:src tests/test_time_facade.nim
     nim c --path:src tests/test_microtask_scheduler.nim
+    nim c --path:src tests/test_on_complete_timing.nim
     nim c --path:src tests/test_nimcache_is_worktree_local.nim
     nim c --path:src tests/test_rs256.nim
 
@@ -48,6 +49,7 @@ test-js: test-browser-response test-browser-response-mutants test-http-projectio
     bash tools/nim-js-test-gate.sh --path:src tests/test_async_http.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_rs256.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_microtask_scheduler.nim
+    bash tools/nim-js-test-gate.sh --path:src tests/test_on_complete_timing.nim
 
 # Async backend matrix — exercise async_compat + fake_time under each
 # supported native backend (default/unset, asyncdispatch, chronos, none).
@@ -58,11 +60,13 @@ test-async-default:
     nim c -r --path:src tests/test_async_backend.nim
     nim c -r --path:src tests/test_fake_time.nim
     nim c -r --path:src tests/test_async_http.nim
+    nim c -r --path:src tests/test_on_complete_timing.nim
 
 test-async-asyncdispatch:
     nim c -r -d:asyncBackend=asyncdispatch --path:src tests/test_async_backend.nim
     nim c -r -d:asyncBackend=asyncdispatch --path:src tests/test_fake_time.nim
     nim c -r -d:asyncBackend=asyncdispatch --path:src tests/test_async_http.nim
+    nim c -r -d:asyncBackend=asyncdispatch --path:src tests/test_on_complete_timing.nim
 
 # chronos may not be installed in every local dev environment. The
 # preamble does a one-shot probe ("does this file compile with `import
@@ -72,7 +76,8 @@ test-async-chronos:
     @if nim check --hints:off -d:asyncBackend=chronos --path:src tests/test_async_backend.nim >/dev/null 2>&1; then \
       nim c -r -d:asyncBackend=chronos --path:src tests/test_async_backend.nim && \
       nim c -r -d:asyncBackend=chronos --path:src tests/test_fake_time.nim && \
-      nim c -r -d:asyncBackend=chronos --path:src tests/test_async_http.nim; \
+      nim c -r -d:asyncBackend=chronos --path:src tests/test_async_http.nim && \
+      nim c -r -d:asyncBackend=chronos --path:src tests/test_on_complete_timing.nim; \
     else \
       echo "[test-async-chronos] chronos not available on nimble path; skipping"; \
     fi
@@ -81,6 +86,7 @@ test-async-none:
     nim c -r -d:asyncBackend=none --path:src tests/test_fake_time.nim
     nim c -r -d:asyncBackend=none --path:src tests/test_async_backend.nim
     nim c -r -d:asyncBackend=none --path:src tests/test_async_http.nim
+    nim c -r -d:asyncBackend=none --path:src tests/test_on_complete_timing.nim
 
 test-async-matrix: test-async-nginx test-async-default test-async-asyncdispatch test-async-chronos test-async-none
 
@@ -174,6 +180,7 @@ lint-nim:
     nim check --path:src tests/test_fake_time.nim
     nim check --path:src tests/test_time_facade.nim
     nim check --path:src tests/test_microtask_scheduler.nim
+    nim check --path:src tests/test_on_complete_timing.nim
 
 lint-nix:
     nixfmt --check flake.nix
@@ -181,7 +188,7 @@ lint-nix:
 format: format-nim format-nix
 
 format-nim:
-    nimpretty src/nim_everywhere.nim src/nim_everywhere/*.nim tests/test_async_backend.nim tests/test_async_http.nim tests/test_fake_time.nim tests/test_platform_smoke.nim tests/test_time_facade.nim tests/test_microtask_scheduler.nim
+    nimpretty src/nim_everywhere.nim src/nim_everywhere/*.nim tests/test_async_backend.nim tests/test_async_http.nim tests/test_fake_time.nim tests/test_platform_smoke.nim tests/test_time_facade.nim tests/test_microtask_scheduler.nim tests/test_on_complete_timing.nim
 
 format-nix:
     nixfmt flake.nix
@@ -203,6 +210,7 @@ test-async-nginx:
     nim c -r -d:asyncBackend=nginx --path:src tests/test_time_facade.nim
     nim c -r -d:asyncBackend=nginx --path:src tests/test_backend_hook.nim
     nim c -r -d:asyncBackend=nginx --path:src tests/test_microtask_scheduler.nim
+    nim c -r -d:asyncBackend=nginx --path:src tests/test_on_complete_timing.nim
 
 # Native fetch/Response/stream integration in Node; Chromium consumer coverage
 # exercises the same primitive beneath both buffered public facades.

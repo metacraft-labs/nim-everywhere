@@ -50,15 +50,17 @@
 ##     files): ``test_backend_hook``, ``test_platform_smoke``,
 ##     ``test_async_http``, ``test_nimcache_is_worktree_local``,
 ##     ``test_rs256``, ``test_async_backend``, ``test_fake_time``,
-##     ``test_time_facade``, ``test_microtask_scheduler``. Plus ``test_rs256`` compiled with
+##     ``test_time_facade``, ``test_microtask_scheduler``,
+##     ``test_on_complete_timing``. Plus ``test_rs256`` compiled with
 ##     ``-d:nimEverywhereCryptoLib=/nonexistent/libcrypto.so.3`` (a bad
 ##     override must not turn verification off).
 ##   * Native ``-d:asyncBackend=`` matrix (``test-async-*``,
 ##     ``test-time-facade-*``): ``asyncdispatch`` and ``none`` run
 ##     ``test_async_backend``, ``test_fake_time``, ``test_async_http``,
-##     ``test_time_facade`` and ``test_microtask_scheduler``; ``nginx`` runs
-##     ``test_async_backend``, ``test_fake_time``, ``test_time_facade``,
-##     ``test_backend_hook`` and ``test_microtask_scheduler``.
+##     ``test_time_facade``, ``test_microtask_scheduler`` and
+##     ``test_on_complete_timing``; ``nginx`` runs ``test_async_backend``,
+##     ``test_fake_time``, ``test_time_facade``, ``test_backend_hook``,
+##     ``test_microtask_scheduler`` and ``test_on_complete_timing``.
 ##     Each point is its own binary (``build/test-bin/<stem>-<backend>``) with
 ##     its own nimcache, so no two points share intermediate files.
 ##   * ``chronos`` (``test-async-chronos``, ``test-time-facade-chronos``):
@@ -71,7 +73,7 @@
 ##     ``-d:nodejs``).
 ##   * JavaScript, run under node (``test-js``): ``test_backend_hook``,
 ##     ``test_platform_smoke``, ``test_async_http``, ``test_rs256``,
-##     ``test_microtask_scheduler``. The recipe
+##     ``test_microtask_scheduler``, ``test_on_complete_timing``. The recipe
 ##     runs ``nim js -r`` through ``tools/nim-js-test-gate.sh``; here one edge
 ##     compiles with ``-d:nodejs`` (what ``-r`` implies) and the next runs
 ##     ``node`` through ``tools/js-test-gate.sh``, the same verdict rules
@@ -177,31 +179,32 @@ const
     # test-native, test-async-default, test-time-facade-default.
     "test_backend_hook", "test_platform_smoke", "test_async_http",
     "test_nimcache_is_worktree_local", "test_rs256", "test_async_backend",
-    "test_fake_time", "test_time_facade", "test_microtask_scheduler"]
+    "test_fake_time", "test_time_facade", "test_microtask_scheduler",
+    "test_on_complete_timing"]
   asyncdispatchStems = [
     # test-async-asyncdispatch, test-time-facade-asyncdispatch.
     "test_async_backend", "test_fake_time", "test_async_http",
-    "test_time_facade", "test_microtask_scheduler"]
+    "test_time_facade", "test_microtask_scheduler", "test_on_complete_timing"]
   noneBackendStems = [
     # test-async-none, test-time-facade-none.
     "test_fake_time", "test_async_backend", "test_async_http",
-    "test_time_facade", "test_microtask_scheduler"]
+    "test_time_facade", "test_microtask_scheduler", "test_on_complete_timing"]
   nginxBackendStems = [
     # test-async-nginx.
     "test_async_backend", "test_fake_time", "test_time_facade",
-    "test_backend_hook", "test_microtask_scheduler"]
+    "test_backend_hook", "test_microtask_scheduler", "test_on_complete_timing"]
   chronosStems = [
-    # test-async-chronos (the first three), test-time-facade-chronos (the
+    # test-async-chronos (the first four), test-time-facade-chronos (the
     # rest).
     "test_async_backend", "test_fake_time", "test_async_http",
-    "test_time_facade", "test_microtask_scheduler"]
+    "test_on_complete_timing", "test_time_facade", "test_microtask_scheduler"]
   jsBrowserBuildStems = [
     # build-js: compile-only, browser target.
     "test_platform_smoke", "test_async_http", "test_rs256"]
   jsNodeTestStems = [
     # test-js: run under node through the JS gate.
     "test_backend_hook", "test_platform_smoke", "test_async_http",
-    "test_rs256", "test_microtask_scheduler"]
+    "test_rs256", "test_microtask_scheduler", "test_on_complete_timing"]
 
 proc nativeLegs(): seq[NativeLeg] =
   for stem in defaultBackendStems:
@@ -354,13 +357,13 @@ package nim_everywhere:
 
     # --- chronos backend: probe, then run or skip (see the header) --------
     testExecuteActions.add(sh.shell(
-      command = chronosProbeCommand(chronosStems[0 .. 2], "test-async-chronos"),
+      command = chronosProbeCommand(chronosStems[0 .. 3], "test-async-chronos"),
       actionId = "nim_everywhere.test_execute.async-chronos",
       cacheable = false,
       extraInputs = srcInputs & @["tests"]).withTools(
         ["nim", cBackend, "grep", "cat", "mktemp", "rm"]))
     testExecuteActions.add(sh.shell(
-      command = chronosProbeCommand(chronosStems[3 .. ^1],
+      command = chronosProbeCommand(chronosStems[4 .. ^1],
         "test-time-facade-chronos"),
       actionId = "nim_everywhere.test_execute.time-facade-chronos",
       cacheable = false,
