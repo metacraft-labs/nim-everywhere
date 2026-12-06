@@ -1,11 +1,12 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'native-nim-tarball-identity.ps1')
 if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'X64') { throw 'Native x64 Nim binding does not qualify ARM64.' }
 $root = [System.IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)
 $head = (& git -C $root rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw 'Native Nim source HEAD is not the current tested checkout.' }
 $before = [ordered]@{}
-foreach ($relative in @('repro.nim', 'repro.lock', 'flake.lock', 'config.nims', 'Justfile', '.github/scripts/bind-selected-native-nim.ps1')) {
+foreach ($relative in @('repro.nim', 'repro.lock', 'flake.lock', 'config.nims', 'Justfile', '.github/scripts/bind-selected-native-nim.ps1', '.github/scripts/native-nim-tarball-identity.ps1')) {
   $before[$relative] = (Get-FileHash -LiteralPath (Join-Path $root $relative) -Algorithm SHA256).Hash
 }
 $proof = [ordered]@{ sourceHead=$head; sourceFiles=$before; scope='Same action-selected acquired native x64 Nim for original crosschecks; no historical compiler transfer' }
@@ -246,68 +247,17 @@ try {
     $proof.bindingVariant = "already-selected-native-path-$expectedVersion"
     $proof.reviewedEngine = $engine
   } else {
-  $archiveSha = 'e6eaf87df71f83629a8877ac496bcd8cdb7755f9e860b982bb0b886e38eac1c3'
-  # Ordered [name, actual, expected] comparisons: the same conjuncts as before,
-  # but a refusal now names every field that differs (values are hashes, URLs
-  # and ids only) and which keyed inspection entry supplied the profile.
-  $acquisitionChecks = @(
-    ,@('packageSelector', $profile.packageSelector, 'nim')
-    ,@('executableName', $profile.executableName, 'nim')
-    ,@('packageId', $profile.packageId, 'nim@2.2.10')
-    ,@('installMethod', $profile.installMethod, 'tarball')
-    ,@('archiveType', $profile.archiveType, 'zip')
-    ,@('stripComponents', $profile.stripComponents, 1)
-    ,@('tarballSha256', $profile.tarballSha256, $archiveSha)
-    ,@('tarballUrl', $profile.tarballUrl, 'https://github.com/metacraft-labs/nim/releases/download/nim-2.2.10-vccexe-8910b50d2d21ca1a3e982fe8b8b9bf0d8832e633/nim-2.2.10-vccexe-8910b50d2d21ca1a3e982fe8b8b9bf0d8832e633-windows-x64.zip')
-    ,@('tarballSelectedUrl', $profile.tarballSelectedUrl, $profile.tarballUrl)
-    ,@('declaredExecutablePath', $profile.declaredExecutablePath, 'bin/nim.exe')
-    ,@('resolvedExecutableDigest', $profile.resolvedExecutableDigest, 'blake3:b5e0e2d606410f1a0b64c4d29d6638e844ac0183f040cc09e7c325405b6870f7')
-  )
-  $acquisitionMismatches = @($acquisitionChecks | Where-Object { $_[1] -ne $_[2] } | ForEach-Object { "$($_[0]): actual=<$($_[1])> expected=<$($_[2])>" })
-  if ($acquisitionMismatches.Count -ne 0) {
-    throw ('Selected Nim acquisition identity differs from the reviewed current profile.' + [Environment]::NewLine + ($acquisitionMismatches -join [Environment]::NewLine) + [Environment]::NewLine + "chosen inspection entry: $inspectionPath" + [Environment]::NewLine + "keyed entries seen: $($entryCount); distinct Nim identities: $($selected.Count)")
-  }
-  $prefix = [System.IO.Path]::GetFullPath($profile.selectedStorePath)
-  $prefixParent = [System.IO.Path]::GetFullPath((Join-Path $root '.repro/build/repro/tool-store/prefixes/nim'))
-  if ([System.IO.Path]::GetDirectoryName($prefix) -ne $prefixParent -or $profile.lockIdentity -ne "tarball:nim@2.2.10:sha256:$archiveSha" -or $profile.realizationBoundary -ne $profile.selectedStorePath -or @($profile.realizedStorePaths).Count -ne 1 -or $profile.realizedStorePaths[0] -ne $profile.selectedStorePath) { throw 'Foreign or ambiguous Nim prefix.' }
-  $cursor = $prefix
-  while ($cursor.Length -gt $root.Length) {
-    if ((Get-Item -LiteralPath $cursor).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Selected Nim prefix traverses a reparse-point alias.' }
-    $cursor = [System.IO.Path]::GetDirectoryName($cursor)
-  }
-  if ($cursor -ne $root) { throw 'Selected Nim prefix is not within the owning source root.' }
-  $nim = Join-Path $prefix 'bin/nim.exe'
-  if ([System.IO.Path]::GetFullPath($profile.resolvedExecutablePath) -ne [System.IO.Path]::GetFullPath($nim)) { throw 'Selected Nim executable does not match its acquired prefix.' }
-  $archive = Join-Path $root ".repro/build/repro/tool-store/downloads/$archiveSha.archive"
-  if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $archiveSha) { throw 'Missing or wrong acquired Nim archive.' }
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
-  $files = [ordered]@{}
-  try {
-    $nimEntries = @($zip.Entries | Where-Object { $_.FullName -match '^[^/]+/bin/nim.exe$' })
-    if ($nimEntries.Count -ne 1) { throw 'Missing or ambiguous archive Nim executable.' }
-    $archiveRoot = $nimEntries[0].FullName.Substring(0, $nimEntries[0].FullName.Length - 'bin/nim.exe'.Length)
-    $entries = @($zip.Entries | Where-Object { $_.FullName -eq $nimEntries[0].FullName -or $_.FullName.StartsWith($archiveRoot + 'config/') -or $_.FullName.StartsWith($archiveRoot + 'lib/') })
-    foreach ($entry in $entries) {
-      if ($entry.FullName.EndsWith('/')) { continue }
-      $relative = $entry.FullName.Substring($archiveRoot.Length)
-      if ($relative -match '(^|/)\.\.(/|$)' -or $files.Contains($relative)) { throw 'Unsafe or duplicate Nim archive member.' }
-      $path = [System.IO.Path]::GetFullPath((Join-Path $prefix $relative))
-      if (-not $path.StartsWith($prefix + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Nim archive member escapes prefix.' }
-      $item = Get-Item -LiteralPath $path
-      if ($item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { throw 'Nim member is not a regular acquired file.' }
-      $stream = $entry.Open()
-      $algorithm = [System.Security.Cryptography.SHA256]::Create()
-      try { $archiveFileSha = ([BitConverter]::ToString($algorithm.ComputeHash($stream))).Replace('-', '') }
-      finally { $stream.Dispose(); $algorithm.Dispose() }
-      $fileSha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-      if ($fileSha -ne $archiveFileSha) { throw "Selected Nim differs from acquired archive: $relative" }
-      $files[$relative] = $fileSha
-    }
-  } finally { $zip.Dispose() }
-  foreach ($required in @('bin/nim.exe', 'config/nim.cfg', 'lib/system.nim', 'lib/pure/times.nim', 'lib/std/monotimes.nim', 'lib/pure/asyncdispatch.nim')) {
-    if (-not $files.Contains($required)) { throw "Missing acquired Nim closure member: $required" }
-  }
+  # The tarball route: the reviewed Nim 2.2.10 archive realized by repro in
+  # its shared store. The identity, the store-root location (moved there by
+  # the operator ruling of 2026-12-06, see native-nim-tarball-identity.ps1)
+  # and the per-file comparison with the archive are checked there, so that
+  # tests/test_bind_selected_native_nim.ps1 can drive the same code.
+  $reviewedTarball = Get-ReviewedNimTarballIdentity
+  $archiveSha = $reviewedTarball.archiveSha256
+  $tarball = Assert-ReviewedNimTarball -SelectedProfile $profile -StoreRoot (Resolve-ReproStoreRoot) -Reviewed $reviewedTarball -InspectionPath $inspectionPath -EntryCount $entryCount -IdentityCount $selected.Count
+  $prefix = $tarball.prefix
+  $nim = $tarball.nim
+  $files = $tarball.files
   }
   $bytes = [System.IO.File]::ReadAllBytes($nim)
   if ($bytes.Length -lt 64 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) { throw 'Invalid native Nim PE.' }

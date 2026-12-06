@@ -227,6 +227,15 @@ jobs:
         # provisioning as `repro build` (see there for why).
         run: dev-exec repro test ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball' || '' }}
 
+      - name: Test the native Nim binding gate
+        # Proves the amended identity gate (store-root anchor, operator ruling
+        # of 2026-12-06) still rejects a wrong digest and a reparse point
+        # (junctions here) and accepts the positive fixture. Fixtures only,
+        # under the runner's temp dir; it never touches the real store.
+        if: runner.os == 'Windows' && matrix.arch == 'x64'
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File tests/test_bind_selected_native_nim.ps1
+
       - name: Bind the action-selected native Windows Nim
         # Kept after the `just` cross-checks were removed: besides binding the
         # selected Nim, this step refuses a Windows Nim whose identity is not

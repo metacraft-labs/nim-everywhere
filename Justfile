@@ -241,3 +241,11 @@ test-http-projection:
 # (or --reprobuild <dir> with a source tree of that revision), and python3.
 test-ci-engine-lock:
     python3 tests/test_ci_engine_reads_committed_lock.py
+
+# The windows-x64 native Nim binding's tarball identity and store-root
+# location check (.github/scripts/native-nim-tarball-identity.ps1), against
+# fixtures: it must accept the reviewed layout and refuse a wrong digest and a
+# reparse-point alias. Needs PowerShell 7 (`pwsh`) on PATH; on Linux without
+# it: nix shell nixpkgs#powershell.
+test-native-nim-binding:
+    pwsh -NoProfile -NonInteractive -File tests/test_bind_selected_native_nim.ps1

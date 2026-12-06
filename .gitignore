@@ -8,6 +8,7 @@ tests/test_*
 !tests/*.sh
 !tests/*.py
 !tests/*.mjs
+!tests/*.ps1
 *.js
 result
 
