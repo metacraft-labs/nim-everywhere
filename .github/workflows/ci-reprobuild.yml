@@ -207,19 +207,21 @@ jobs:
         # export OpenSSL 3.6.3). `--tool-provisioning-for=nim=tarball` makes
         # repro acquire the nim package's windows-x64 tarball arm, the
         # identity that bind-selected-native-nim.ps1 reviews after
-        # `repro test`. `--tool-provisioning-for=openssl=tarball` does the
-        # same for the stdlib openssl package's conda-forge win-64 arm: it
-        # supplies the libcrypto `rs256` loads (`repro.nim` names `openssl`
-        # on that test's execute edge, which puts the package's bin dir, home
-        # of libcrypto-3-x64.dll, on the edge's PATH). The overrides name nim
-        # and openssl only: `nimEverywhereNode` has a Nix arm and no tarball,
+        # `repro test`. The overrides name nim (and, on `repro test`,
+        # openssl) only: `nimEverywhereNode` has a Nix arm and no tarball,
         # so `node` must keep coming from PATH (the Node the step above
         # publishes). They are flags on the x64 leg and not a
         # `repro-tool-provisioning.toml` table because the engine picks that
         # table by its compile-time CPU, and the arm64 leg runs the x64
         # engine under emulation, so an `x86_64-windows` table would apply
         # there too.
-        run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball --tool-provisioning-for=openssl=tarball' || '' }}
+        #
+        # This step passes no openssl override, and `repro test` does: the
+        # engine refuses a `--tool-provisioning-for=<pkg>=...` that names a
+        # package no `uses:` entry of the selected targets references, and
+        # openssl is referenced only by the `rs256` test's execute edge in
+        # `repro.nim`, which `repro build` does not select.
+        run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball' || '' }}
 
       - name: Refresh authentication before repro test
         uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
@@ -230,7 +232,14 @@ jobs:
 
       - name: repro test
         # Materialises the `test` collection, with the same per-leg
-        # provisioning as `repro build` (see there for why).
+        # provisioning as `repro build` (see there for why), plus, on the
+        # windows-x64 leg, `--tool-provisioning-for=openssl=tarball`: it makes
+        # repro acquire the stdlib openssl package's conda-forge win-64 arm,
+        # which supplies the libcrypto `rs256` loads (`repro.nim` names
+        # `openssl` on that test's execute edge, which puts the package's bin
+        # dir, home of libcrypto-3-x64.dll, on the edge's PATH). Only this
+        # step may pass it: `repro build` selects no target that references
+        # openssl, and the engine refuses the override there.
         run: dev-exec repro test ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball --tool-provisioning-for=openssl=tarball' || '' }}
 
       - name: Test the native Nim binding gate
