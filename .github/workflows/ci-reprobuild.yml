@@ -197,7 +197,23 @@ jobs:
       - name: repro build
         # Builds every collection in `repro.nim` except the test, bench and
         # lint ones: the test binaries and the JavaScript outputs.
-        run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || '' }}
+        #
+        # Provisioning per leg: Linux and macOS realize every declared tool
+        # through Nix. Windows has no Nix, so it runs in path mode, and on
+        # the x64 leg the declared Nim is realized by repro itself:
+        # setup-dev-env installs the pinned engine as its prerelease bundle,
+        # which exports no toolchain, so nothing else puts a `nim` on PATH.
+        # `--tool-provisioning-for=nim=tarball` makes repro acquire the nim
+        # package's windows-x64 tarball arm, the identity that
+        # bind-selected-native-nim.ps1 reviews after `repro test`. The
+        # override names nim only: `nimEverywhereNode` has a Nix arm and no
+        # tarball, so `node` must keep coming from PATH (the Node the step
+        # above publishes). It is a flag on the x64 leg and not a
+        # `repro-tool-provisioning.toml` table because the engine picks that
+        # table by its compile-time CPU, and the arm64 leg runs the x64
+        # engine under emulation, so an `x86_64-windows` table would apply
+        # there too.
+        run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball' || '' }}
 
       - name: Refresh authentication before repro test
         uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
@@ -207,8 +223,9 @@ jobs:
           owner: metacraft-labs
 
       - name: repro test
-        # Materialises the `test` collection.
-        run: dev-exec repro test ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || '' }}
+        # Materialises the `test` collection, with the same per-leg
+        # provisioning as `repro build` (see there for why).
+        run: dev-exec repro test ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball' || '' }}
 
       - name: Bind the action-selected native Windows Nim
         # Kept after the `just` cross-checks were removed: besides binding the
