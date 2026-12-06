@@ -200,20 +200,26 @@ jobs:
         #
         # Provisioning per leg: Linux and macOS realize every declared tool
         # through Nix. Windows has no Nix, so it runs in path mode, and on
-        # the x64 leg the declared Nim is realized by repro itself:
-        # setup-dev-env installs the pinned engine as its prerelease bundle,
-        # which exports no toolchain, so nothing else puts a `nim` on PATH.
-        # `--tool-provisioning-for=nim=tarball` makes repro acquire the nim
-        # package's windows-x64 tarball arm, the identity that
-        # bind-selected-native-nim.ps1 reviews after `repro test`. The
-        # override names nim only: `nimEverywhereNode` has a Nix arm and no
-        # tarball, so `node` must keep coming from PATH (the Node the step
-        # above publishes). It is a flag on the x64 leg and not a
+        # the x64 leg the declared Nim and OpenSSL are realized by repro
+        # itself: setup-dev-env installs the pinned engine as its prerelease
+        # bundle, which exports no toolchain, so nothing else puts a `nim` or
+        # an `openssl` on PATH (the old engine source build's env.ps1 used to
+        # export OpenSSL 3.6.3). `--tool-provisioning-for=nim=tarball` makes
+        # repro acquire the nim package's windows-x64 tarball arm, the
+        # identity that bind-selected-native-nim.ps1 reviews after
+        # `repro test`. `--tool-provisioning-for=openssl=tarball` does the
+        # same for the stdlib openssl package's conda-forge win-64 arm: it
+        # supplies the libcrypto `rs256` loads (`repro.nim` names `openssl`
+        # on that test's execute edge, which puts the package's bin dir, home
+        # of libcrypto-3-x64.dll, on the edge's PATH). The overrides name nim
+        # and openssl only: `nimEverywhereNode` has a Nix arm and no tarball,
+        # so `node` must keep coming from PATH (the Node the step above
+        # publishes). They are flags on the x64 leg and not a
         # `repro-tool-provisioning.toml` table because the engine picks that
         # table by its compile-time CPU, and the arm64 leg runs the x64
         # engine under emulation, so an `x86_64-windows` table would apply
         # there too.
-        run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball' || '' }}
+        run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball --tool-provisioning-for=openssl=tarball' || '' }}
 
       - name: Refresh authentication before repro test
         uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
@@ -225,7 +231,7 @@ jobs:
       - name: repro test
         # Materialises the `test` collection, with the same per-leg
         # provisioning as `repro build` (see there for why).
-        run: dev-exec repro test ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball' || '' }}
+        run: dev-exec repro test ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball --tool-provisioning-for=openssl=tarball' || '' }}
 
       - name: Test the native Nim binding gate
         # Proves the amended identity gate (store-root anchor, operator ruling
