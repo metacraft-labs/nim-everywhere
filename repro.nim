@@ -137,11 +137,17 @@ import repro_dsl_stdlib/foreign_env
 # failure.
 import ct_test_nim_unittest
 import repro_dsl_stdlib/packages/sh as sh
+import repro_dsl_stdlib/nixpkgs_pin
 
 # The C compiler ``nim c`` shells out to on this host (see ``uses:``).
 const cBackend =
   when defined(macosx) or (defined(windows) and defined(arm64)): "clang"
   else: "gcc"
+
+const nodeTool = "nimEverywhereNode"
+  ## The ``node`` every JavaScript leg runs: the project package declared at
+  ## the end of this file, named by its selector so no action can pick up a
+  ## second ``node``.
 
 proc withTools(action: BuildActionDef;
                tools: openArray[string]): BuildActionDef =
@@ -288,8 +294,10 @@ package nim_everywhere:
       "gcc >=12"
     # ``node`` runs the JavaScript legs (the ``nim js`` test programs and the
     # ``.mjs`` fixture runners); ``bash`` runs the JS gate and the guard
-    # scripts; ``sh`` is the shell of the ``sh.shell`` edges.
-    "node >=20"
+    # scripts; ``sh`` is the shell of the ``sh.shell`` edges. ``node`` comes
+    # from the project package ``nimEverywhereNode`` (end of this file), which
+    # explains the Node 24 floor.
+    "nimEverywhereNode >=24"
     "bash >=4"
     "sh"
     # ``rs256`` loads libcrypto at run time by its soname, and its test
@@ -402,7 +410,7 @@ package nim_everywhere:
         actionId = "nim_everywhere.js_test_execute." & stem,
         after = @[buildEdge],
         extraInputs = @[jsOut, "tools/js-test-gate.sh"]).withTools(
-          ["bash", "node", "grep", "tee", "mktemp", "rm"]))
+          ["bash", nodeTool, "grep", "tee", "mktemp", "rm"]))
 
     # --- JavaScript fixtures driven by .mjs runners -----------------------
     proc fixtureEdge(source, output, stem: string;
@@ -419,7 +427,7 @@ package nim_everywhere:
       sh.shell(command = command,
         actionId = "nim_everywhere.js_script_execute." & stem,
         after = after, extraInputs = inputs).withTools(
-          ["node", "nim", "bash", "grep", "mktemp", "rm", "dirname"])
+          [nodeTool, "nim", "bash", "grep", "mktemp", "rm", "dirname"])
 
     # test-browser-response: three fixture variants, each run by the same
     # runner (the recipe's first run reads the default fixture path; here
@@ -495,3 +503,34 @@ package nim_everywhere:
 
     discard collect("test", testExecuteActions)
     discard collect("test-builds", testBuildActions)
+
+# Node 24, for every JavaScript leg of the graph.
+#
+# ``tests/oracles/http_projection_80d4.json`` records the order in which Node
+# 24 runs Promise turns, and the two HTTP-projection fixture runs
+# (``nim_everywhere.js_script_execute.http_projection_fixture`` and
+# ``..._strict``) compare against it: they pass under every Node 24 measured
+# (24.11.1 to 24.21.0) and fail under every Node 20 and 22. So the floor is
+# 24, not the 20 the other legs would accept.
+#
+# The stdlib ``node`` package cannot be used for that floor yet: its only Nix
+# arm is ``nixpkgs#nodejs``, which is Node 22 at the canonical nixpkgs pin, so
+# ``uses: "node >=24"`` would be refused under ``--tool-provisioning=nix``
+# while every other mode realizes Node 24 (reprobuild-pm
+# issues/2026-12-06-the-node-package-realizes-node-22-in-nix-mode-and-node-24-everywhere-else.md).
+# Once the fleet's reprobuild pin carries the stdlib fix, delete this package
+# and go back to ``uses: "node >=24"``.
+#
+# ``executable nimEverywhereNode: name: "node"`` makes ``node`` the program
+# every mode looks for: nix mode takes ``bin/node`` from the realized store
+# path, and path mode (the flake dev shell, and the Node that
+# ``.github/scripts/setup-native-node.ps1`` installs on Windows) looks up
+# ``node`` on PATH. Both modes hold its ``--version`` to the ``>=24`` range.
+package nimEverywhereNode:
+  provisioning:
+    nixPackage "nixpkgs#nodejs_24", executablePath = "bin/node",
+      nixpkgsRev = CanonicalNixpkgsRev,
+      nixpkgsNarHash = CanonicalNixpkgsNarHash
+
+  executable nimEverywhereNode:
+    name: "node"
