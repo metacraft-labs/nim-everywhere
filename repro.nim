@@ -1,6 +1,6 @@
 ## Reprobuild project file for nim-everywhere.
 ##
-## **Typed-Cross-Project-Deps rollout, Wave-0 leaf.** nim-everywhere is a
+## **A leaf package.** nim-everywhere is a
 ## pure-Nim leaf library — the cross-target platform seams (native +
 ## JavaScript backends: async facade, time facade, HTTP transport,
 ## filesystem/clock/event-loop seams) that IsoNim apps and other Metacraft
@@ -8,9 +8,8 @@
 ## own, so the ``uses:`` block is just the toolchain floor and there is no
 ## ``uses: "<sibling>"`` edge.
 ##
-## A Mode 1 / Mode 3 hybrid (per
-## ``reprobuild-specs/Three-Mode-Convention-System.md``) modelled on the
-## canonical ``runquota/repro.nim`` /
+## A recipe that declares its toolchain floor and a typed test graph,
+## modelled on the canonical ``runquota/repro.nim`` /
 ## ``codetracer-trace-format-nim/repro.nim`` /
 ## ``nim-stackable-hooks/repro.nim`` recipes:
 ##
@@ -25,10 +24,9 @@
 ## * Emits, per host-runnable test file under ``tests/``, a BUILD edge
 ##   (``buildNimUnittest.build``) that compiles ``build/test-bin/<stem>``
 ##   and an EXECUTE edge (``edge.testBinary.run``) that runs it — the
-##   two-edge test template from ``reprobuild-specs/Package-Model.md``
-##   §"The test template", exactly as reprobuild's own ``repro.nim`` does
-##   it. The BUILD halves collect into ``test-builds`` and the EXECUTE
-##   halves into ``test`` so ``repro build test`` / ``repro test``
+##   two-edge test template reprobuild's own ``repro.nim`` uses. The
+##   BUILD halves collect into ``test-builds`` and the EXECUTE halves into
+##   ``test`` so ``repro build test`` / ``repro test``
 ##   materialise the runnable closure.
 ##
 ## **``--path:src``.** Unlike ``nim-stackable-hooks`` (whose ``config.nims``
@@ -40,24 +38,59 @@
 ## the dev-time ``-d:chronosClockHook`` fork override, which is off in the
 ## standard build.)
 ##
-## **Per-test platform / backend gating.** Each test's edge mirrors the
-## file's OWN gating so the corpus this host builds+runs matches what the
-## repo's own ``nim c -r --path:src`` would run under the default backend:
+## **What the graph runs: every leg of the old ``just build`` / ``just test``.**
+## ``just build`` and ``just test`` are ``repro build`` and ``repro test``, so
+## the graph carries each leg the recipes ran before that change (recorded
+## from the Justfile at the flip, recipe by recipe). Legs that ran the same
+## command twice (``test-native`` and ``test-async-default`` both run the
+## default-backend ``test_async_http``) are one edge here.
 ##
-##   * ``test_platform_smoke``, ``test_async_http``, ``test_async_backend``,
-##     ``test_fake_time``, ``test_time_facade`` — import only
-##     ``nim_everywhere`` and compile+run to exit 0 under the DEFAULT native
-##     backend (``asyncBackend`` unset ⇒ ``asyncdispatch``). Their
-##     backend-conditional bodies (``when asyncBackend in [...]`` /
-##     ``when defined(js)``) all have live default-backend/native arms, so
-##     they are always in the graph and always host-runnable. The repo's
-##     ``just test`` runs exactly these five under the default backend
-##     (``test-native`` + ``test-async-default`` + ``test-time-facade-default``),
-##     plus a JS smoke pass and the asyncdispatch/none matrix — all of which
-##     compile the SAME five files with extra ``-d:asyncBackend=...``. We
-##     model the default-backend native pass (the umbrella ``nim c -r``
-##     baseline); the ``-d:asyncBackend=`` matrix reruns are a follow-on
-##     concern (they exercise the same edges with a define overlay).
+##   * Native, default backend (``test-native``, ``test-async-default``,
+##     ``test-time-facade-default``; ``build-native`` compiles the same
+##     files): ``test_backend_hook``, ``test_platform_smoke``,
+##     ``test_async_http``, ``test_nimcache_is_worktree_local``,
+##     ``test_rs256``, ``test_async_backend``, ``test_fake_time``,
+##     ``test_time_facade``, ``test_microtask_scheduler``,
+##     ``test_on_complete_timing``. Plus ``test_rs256`` compiled with
+##     ``-d:nimEverywhereCryptoLib=/nonexistent/libcrypto.so.3`` (a bad
+##     override must not turn verification off).
+##   * Native ``-d:asyncBackend=`` matrix (``test-async-*``,
+##     ``test-time-facade-*``): ``asyncdispatch`` and ``none`` run
+##     ``test_async_backend``, ``test_fake_time``, ``test_async_http``,
+##     ``test_time_facade``, ``test_microtask_scheduler`` and
+##     ``test_on_complete_timing``; ``nginx`` runs ``test_async_backend``,
+##     ``test_fake_time``, ``test_time_facade``, ``test_backend_hook``,
+##     ``test_microtask_scheduler`` and ``test_on_complete_timing``.
+##     Each point is its own binary (``build/test-bin/<stem>-<backend>``) with
+##     its own nimcache, so no two points share intermediate files.
+##   * ``chronos`` (``test-async-chronos``, ``test-time-facade-chronos``):
+##     the recipes first probe whether ``import chronos`` resolves and skip
+##     with a message when it does not. The edges run the same probe and the
+##     same commands; they are not cacheable, because the verdict depends on
+##     whether chronos is installed, which no declared input describes.
+##   * JavaScript, compile-only (``build-js``): ``test_platform_smoke``,
+##     ``test_async_http``, ``test_rs256`` for the browser target (no
+##     ``-d:nodejs``).
+##   * JavaScript, run under node (``test-js``): ``test_backend_hook``,
+##     ``test_platform_smoke``, ``test_async_http``, ``test_rs256``,
+##     ``test_microtask_scheduler``, ``test_on_complete_timing``. The recipe
+##     runs ``nim js -r`` through ``tools/nim-js-test-gate.sh``; here one edge
+##     compiles with ``-d:nodejs`` (what ``-r`` implies) and the next runs
+##     ``node`` through ``tools/js-test-gate.sh``, the same verdict rules
+##     (exit 0, no failure sentinel, at least one ``[OK]``).
+##   * Browser response (``test-browser-response``,
+##     ``test-browser-response-mutants``): the fixture in its three variants
+##     (plain, ``-d:isonimStrictNondet``, ``-d:unqualifiedRawResponse``), each
+##     run by ``tests/test_browser_response.mjs``; the strict-diagnostic guard
+##     ``tests/check_browser_response_strict.sh``; the mutation runner.
+##   * HTTP projection (``test-http-projection``): the fixture plain and
+##     strict, each run by ``tests/test_http_projection.mjs``; the effect check
+##     ``tests/check_http_projection_effects.sh``; the mutation runner.
+##
+## Not in the graph, as before: the clock-injection-hook recipes (below) and
+## ``test-ci-engine-lock`` / ``test-dev-shell``, which ``just test`` never ran.
+##
+## **Dev-only clock-injection-hook tests.**
 ##
 ##   * ``test_asyncdispatch_fake_clock`` and ``test_chronos_fake_clock`` are
 ##     DEV-ONLY clock-injection-hook tests. Each opens with a hard
@@ -103,6 +136,26 @@ import repro_dsl_stdlib/foreign_env
 # ``unittest`` harness prints per-suite results and exits non-zero on
 # failure.
 import ct_test_nim_unittest
+import repro_dsl_stdlib/packages/sh as sh
+import repro_dsl_stdlib/nixpkgs_pin
+
+# The C compiler ``nim c`` shells out to on this host (see ``uses:``).
+const cBackend =
+  when defined(macosx) or (defined(windows) and defined(arm64)): "clang"
+  else: "gcc"
+
+const nodeTool = "nimEverywhereNode"
+  ## The ``node`` every JavaScript leg runs: the project package declared at
+  ## the end of this file, named by its selector so no action can pick up a
+  ## second ``node``.
+
+proc withTools(action: BuildActionDef;
+               tools: openArray[string]): BuildActionDef =
+  ## Names the executables a script edge runs, so tool provisioning puts the
+  ## declared ones on its PATH and their identities are part of the edge,
+  ## instead of whatever the ambient PATH holds.
+  appendRegisteredActionToolIdentityRefs(action.id, @tools)
+  action
 
 type
   NimEverywhereTestSpec = object
@@ -111,22 +164,68 @@ type
     source: string
     binary: string
 
-const portableTestSpecs: seq[NimEverywhereTestSpec] = @[
-  # The five host-runnable tests: they import only ``nim_everywhere`` and
-  # compile+run to exit 0 under the default native backend. Every
-  # backend-conditional body inside them (``when asyncBackend in [...]``,
-  # ``when defined(js)``) has a live default-backend/native arm.
-  NimEverywhereTestSpec(source: "tests/test_platform_smoke.nim",
-    binary: "build/test-bin/test_platform_smoke"),
-  NimEverywhereTestSpec(source: "tests/test_async_http.nim",
-    binary: "build/test-bin/test_async_http"),
-  NimEverywhereTestSpec(source: "tests/test_async_backend.nim",
-    binary: "build/test-bin/test_async_backend"),
-  NimEverywhereTestSpec(source: "tests/test_fake_time.nim",
-    binary: "build/test-bin/test_fake_time"),
-  NimEverywhereTestSpec(source: "tests/test_time_facade.nim",
-    binary: "build/test-bin/test_time_facade"),
-]
+  NativeLeg = object
+    ## One native ``nim c -r`` leg of ``just test``: a test file compiled with
+    ## ``defines`` into its own binary. ``variant`` names the matrix point; it
+    ## suffixes the binary (and so the nimcache) and the action ids, and is
+    ## empty for the default backend.
+    stem: string
+    variant: string
+    defines: seq[string]
+
+proc defaultLeg(stem: string): NativeLeg =
+  NativeLeg(stem: stem)
+
+proc backendLeg(stem, backend: string): NativeLeg =
+  NativeLeg(stem: stem, variant: backend,
+    defines: @["asyncBackend=" & backend])
+
+const
+  defaultBackendStems = [
+    # test-native, test-async-default, test-time-facade-default.
+    "test_backend_hook", "test_platform_smoke", "test_async_http",
+    "test_nimcache_is_worktree_local", "test_rs256", "test_async_backend",
+    "test_fake_time", "test_time_facade", "test_microtask_scheduler",
+    "test_on_complete_timing"]
+  asyncdispatchStems = [
+    # test-async-asyncdispatch, test-time-facade-asyncdispatch.
+    "test_async_backend", "test_fake_time", "test_async_http",
+    "test_time_facade", "test_microtask_scheduler", "test_on_complete_timing"]
+  noneBackendStems = [
+    # test-async-none, test-time-facade-none.
+    "test_fake_time", "test_async_backend", "test_async_http",
+    "test_time_facade", "test_microtask_scheduler", "test_on_complete_timing"]
+  nginxBackendStems = [
+    # test-async-nginx.
+    "test_async_backend", "test_fake_time", "test_time_facade",
+    "test_backend_hook", "test_microtask_scheduler", "test_on_complete_timing"]
+  chronosStems = [
+    # test-async-chronos (the first four), test-time-facade-chronos (the
+    # rest).
+    "test_async_backend", "test_fake_time", "test_async_http",
+    "test_on_complete_timing", "test_time_facade", "test_microtask_scheduler"]
+  jsBrowserBuildStems = [
+    # build-js: compile-only, browser target.
+    "test_platform_smoke", "test_async_http", "test_rs256"]
+  jsNodeTestStems = [
+    # test-js: run under node through the JS gate.
+    "test_backend_hook", "test_platform_smoke", "test_async_http",
+    "test_rs256", "test_microtask_scheduler", "test_on_complete_timing"]
+
+proc nativeLegs(): seq[NativeLeg] =
+  for stem in defaultBackendStems:
+    result.add(defaultLeg(stem))
+  # test-native: a bad `-d:nimEverywhereCryptoLib` must not be able to turn
+  # signature verification off; the same suite stays green through the
+  # fallback.
+  result.add(NativeLeg(stem: "test_rs256", variant: "crypto-override",
+    defines: @["nimEverywhereCryptoLib=/nonexistent/libcrypto.so.3"]))
+  for stem in asyncdispatchStems:
+    result.add(backendLeg(stem, "asyncdispatch"))
+  for stem in noneBackendStems:
+    result.add(backendLeg(stem, "none"))
+  for stem in nginxBackendStems:
+    result.add(backendLeg(stem, "nginx"))
 
 const asyncdispatchHookTestSpecs: seq[NimEverywhereTestSpec] = @[
   # ``test_asyncdispatch_fake_clock`` opens with a ``{.fatal.}`` unless
@@ -148,6 +247,32 @@ const chronosHookTestSpecs: seq[NimEverywhereTestSpec] = @[
     binary: "build/test-bin/test_chronos_fake_clock"),
 ]
 
+proc chronosProbeCommand(stems: openArray[string]; label: string): string =
+  ## The body of the Justfile's ``test-async-chronos`` /
+  ## ``test-time-facade-chronos``: probe whether chronos resolves (with
+  ## ``nim check`` on the first file, as the recipes do), run every file under
+  ## ``-d:asyncBackend=chronos`` when it does, and skip with the recipe's
+  ## message when it does not. Binaries and nimcaches go to a temporary
+  ## directory: on a host without chronos nothing is produced, so they cannot
+  ## be declared outputs of the edge.
+  ##
+  ## Stricter than the recipe in one way: the recipe skipped on ANY failing
+  ## probe, so a compile error under the chronos backend read as "chronos not
+  ## available". Here the probe skips only when nim reports that it cannot
+  ## open the ``chronos`` module; any other failure prints the diagnostics
+  ## and fails the edge.
+  result = "set -eu; work=$(mktemp -d); trap 'rm -rf \"$work\"' EXIT; " &
+    "if nim check --hints:off -d:asyncBackend=chronos --path:src tests/" &
+    stems[0] & ".nim >\"$work/probe.log\" 2>&1; then "
+  for stem in stems:
+    result.add("nim c -r -d:asyncBackend=chronos --path:src" &
+      " --nimcache:\"$work/nimcache-" & stem & "\"" &
+      " --out:\"$work/" & stem & "\" tests/" & stem & ".nim; ")
+  result.add("elif grep -q 'Error: cannot open file: chronos$' \"$work/probe.log\"; " &
+    "then echo \"[" & label &
+    "] chronos not available on nimble path; skipping\"; " &
+    "else cat \"$work/probe.log\" >&2; exit 1; fi")
+
 package nim_everywhere:
   devEnv:
     when not defined(windows):
@@ -167,6 +292,20 @@ package nim_everywhere:
       "clang >=14"
     else:
       "gcc >=12"
+    # ``node`` runs the JavaScript legs (the ``nim js`` test programs and the
+    # ``.mjs`` fixture runners); ``bash`` runs the JS gate and the guard
+    # scripts; ``sh`` is the shell of the ``sh.shell`` edges. ``node`` comes
+    # from the project package ``nimEverywhereNode`` (end of this file), which
+    # explains the Node 24 floor.
+    "nimEverywhereNode >=24"
+    "bash >=4"
+    "sh"
+    # ``rs256`` loads libcrypto at run time by its soname, and its test
+    # requires it on Linux. Naming ``openssl`` on those run edges puts the
+    # package's library directory on their loader path. (``nim c -r`` used
+    # to find it only because the nixpkgs ``nim`` wrapper exports openssl's
+    # ``lib`` on ``LD_LIBRARY_PATH`` to the program it runs.)
+    "openssl"
 
   # Library declaration — the ``src/`` tree is importable when this
   # package is consumed via ``uses: "nim_everywhere"``. The umbrella is
@@ -175,50 +314,175 @@ package nim_everywhere:
   library nim_everywhere
 
   build:
-    # Two-edge test template (Package-Model.md §"The test template"): one
-    # compile-only BUILD edge + one EXECUTE edge per host-runnable test
-    # file. BUILD halves collect into ``test-builds``; EXECUTE halves
-    # collect into ``test`` so ``repro test`` / ``repro build test``
-    # materialise the runnable closure (each execute edge transitively
-    # depends on its build edge). ``paths = @["src"]`` reproduces the
-    # repo's ``--path:src`` (this repo's ``config.nims`` does NOT add it).
+    # Reprobuild's two-edge test template: one
+    # compile-only BUILD edge + one EXECUTE edge per leg. BUILD halves
+    # collect into ``test-builds``; EXECUTE halves collect into ``test`` so
+    # ``repro test`` materialises the runnable closure (each execute edge
+    # transitively depends on its build edge). ``paths = @["src"]``
+    # reproduces the repo's ``--path:src`` (this repo's ``config.nims`` does
+    # NOT add it).
     var testBuildActions: seq[BuildActionDef] = @[]
     var testExecuteActions: seq[BuildActionDef] = @[]
+    # Inputs every JS and script edge reads besides its own files.
+    let srcInputs = @["src", "nim_everywhere.nimble", "config.nims"]
 
-    proc emitTestPair(source, binary: string;
-                      buildActions, executeActions: var seq[BuildActionDef]) =
-      var lastSlash = -1
-      for i in 0 ..< binary.len:
-        if binary[i] == '/' or binary[i] == '\\':
-          lastSlash = i
-      let stem =
-        if lastSlash >= 0: binary[lastSlash + 1 .. ^1]
-        else: binary
+    proc emitNativeLeg(source, binary, actionSuffix: string;
+                       defines: seq[string];
+                       buildActions, executeActions: var seq[BuildActionDef]) =
       let edge = buildNimUnittest.build(
         source = source,
         binary = binary,
+        defines = defines,
         paths = @["src"],
-        actionId = "nim_everywhere.test_build." & stem)
+        actionId = "nim_everywhere.test_build." & actionSuffix)
       # Nim invokes its platform C backend; name it on this actual compile
       # action so action-scoped tool provisioning includes its executable.
-      when defined(macosx) or (defined(windows) and defined(arm64)):
-        appendRegisteredActionToolIdentityRefs(edge.action.id, ["clang"])
-      else:
-        appendRegisteredActionToolIdentityRefs(edge.action.id, ["gcc"])
+      appendRegisteredActionToolIdentityRefs(edge.action.id, [cBackend])
       buildActions.add(edge.action)
       # ``registerImplicitName = false`` because the BUILD edge already
       # owns the binary basename as the implicit target name; the explicit
       # ``actionId`` is the execute edge's selector (mirrors reprobuild's
       # ``repro.nim`` two-edge shape).
       let executeEdge = edge.testBinary.run(
-        actionId = "nim_everywhere.test_execute." & stem,
+        actionId = "nim_everywhere.test_execute." & actionSuffix,
         registerImplicitName = false)
+      if source == "tests/test_nimcache_is_worktree_local.nim":
+        # The test probes the real compiler (``nim dump``) at run time.
+        appendRegisteredActionToolIdentityRefs(executeEdge.id, ["nim"])
+      if source == "tests/test_rs256.nim":
+        # The libcrypto ``rs256`` dlopens (see ``uses:``).
+        appendRegisteredActionToolIdentityRefs(executeEdge.id, ["openssl"])
       executeActions.add(executeEdge)
 
-    # The five host-runnable tests — always in the graph.
-    for spec in portableTestSpecs:
-      emitTestPair(spec.source, spec.binary,
+    # --- Native legs: default backend, crypto override, backend matrix ----
+    for leg in nativeLegs():
+      let suffix =
+        if leg.variant.len > 0: leg.stem & "-" & leg.variant
+        else: leg.stem
+      emitNativeLeg("tests/" & leg.stem & ".nim",
+        "build/test-bin/" & suffix, suffix, leg.defines,
         testBuildActions, testExecuteActions)
+
+    # --- chronos backend: probe, then run or skip (see the header) --------
+    testExecuteActions.add(sh.shell(
+      command = chronosProbeCommand(chronosStems[0 .. 3], "test-async-chronos"),
+      actionId = "nim_everywhere.test_execute.async-chronos",
+      cacheable = false,
+      extraInputs = srcInputs & @["tests"]).withTools(
+        ["nim", cBackend, "grep", "cat", "mktemp", "rm"]))
+    testExecuteActions.add(sh.shell(
+      command = chronosProbeCommand(chronosStems[4 .. ^1],
+        "test-time-facade-chronos"),
+      actionId = "nim_everywhere.test_execute.time-facade-chronos",
+      cacheable = false,
+      extraInputs = srcInputs & @["tests"]).withTools(
+        ["nim", cBackend, "grep", "cat", "mktemp", "rm"]))
+
+    # --- JavaScript: build-js (browser target, compile-only) --------------
+    for stem in jsBrowserBuildStems:
+      testBuildActions.add(nim.js(
+        source = "tests/" & stem & ".nim",
+        # ``.browser.js``: the implicit target name is the output basename,
+        # and the node legs below emit ``<stem>.js`` for some of the same
+        # stems.
+        output = "build/js/" & stem & ".browser.js",
+        paths = @["src"],
+        actionId = "nim_everywhere.js_build." & stem,
+        extraInputs = srcInputs))
+
+    # --- JavaScript: test-js (run under node through the JS gate) ---------
+    # ``nim js -r`` implies ``-d:nodejs``; without it a failing ``unittest``'s
+    # ``quit(1)`` is a no-op in the emitted JS, so the compile edge adds it.
+    # The gate still checks the output sentinels, exactly as the recipe's
+    # gate does.
+    for stem in jsNodeTestStems:
+      let jsOut = "build/js-test/" & stem & ".js"
+      let buildEdge = nim.js(
+        source = "tests/" & stem & ".nim",
+        output = jsOut,
+        defines = @["nodejs"],
+        paths = @["src"],
+        actionId = "nim_everywhere.js_test_build." & stem,
+        extraInputs = srcInputs)
+      testBuildActions.add(buildEdge)
+      testExecuteActions.add(sh.shell(
+        command = "bash tools/js-test-gate.sh node " & jsOut,
+        actionId = "nim_everywhere.js_test_execute." & stem,
+        after = @[buildEdge],
+        extraInputs = @[jsOut, "tools/js-test-gate.sh"]).withTools(
+          ["bash", nodeTool, "grep", "tee", "mktemp", "rm"]))
+
+    # --- JavaScript fixtures driven by .mjs runners -----------------------
+    proc fixtureEdge(source, output, stem: string;
+                     defines: seq[string]): BuildActionDef =
+      nim.js(source = source, output = output, defines = defines,
+        paths = @["src"], actionId = "nim_everywhere.js_fixture." & stem,
+        extraInputs = srcInputs)
+
+    proc scriptEdge(command, stem: string; after: seq[BuildActionDef];
+                    inputs: seq[string]): BuildActionDef =
+      ## The runners are node programs; the guard scripts are bash; the
+      ## guards and both mutation runners compile probes with ``nim js``
+      ## themselves. One tool set covers all of them.
+      sh.shell(command = command,
+        actionId = "nim_everywhere.js_script_execute." & stem,
+        after = after, extraInputs = inputs).withTools(
+          [nodeTool, "nim", "bash", "grep", "mktemp", "rm", "dirname"])
+
+    # test-browser-response: three fixture variants, each run by the same
+    # runner (the recipe's first run reads the default fixture path; here
+    # every run names its fixture through the runner's environment variable).
+    let browserRunner = "tests/test_browser_response.mjs"
+    for (stem, defines) in [
+        ("browser_response_fixture", newSeq[string]()),
+        ("browser_response_fixture_strict", @["isonimStrictNondet"]),
+        ("browser_response_fixture_legacy", @["unqualifiedRawResponse"])]:
+      let output = "build/js/" & stem & ".js"
+      let fixture = fixtureEdge("tests/browser_response_fixture.nim", output,
+        stem, defines)
+      testBuildActions.add(fixture)
+      testExecuteActions.add(scriptEdge(
+        "RAW_RESPONSE_FIXTURE=" & output & " node " & browserRunner,
+        stem, @[fixture], @[output, browserRunner]))
+    testExecuteActions.add(scriptEdge(
+      "bash tests/check_browser_response_strict.sh",
+      "check_browser_response_strict", @[],
+      srcInputs & @["tests/check_browser_response_strict.sh",
+        "tests/browser_response_fixture.nim"]))
+    # test-browser-response-mutants
+    testExecuteActions.add(scriptEdge(
+      "node tests/test_browser_response_mutations.mjs",
+      "browser_response_mutations", @[],
+      srcInputs & @["tests/test_browser_response_mutations.mjs",
+        "tests/browser_response_fixture.nim", browserRunner]))
+
+    # test-http-projection: plain and strict fixtures, the effect check and
+    # the mutation runner.
+    let projectionRunner = "tests/test_http_projection.mjs"
+    let projectionRunnerInputs = @[projectionRunner,
+      "tests/http_projection_sample.mjs", "tests/oracles"]
+    for (stem, defines) in [
+        ("http_projection_fixture", @["extractedHttpComposition"]),
+        ("http_projection_fixture_strict",
+          @["isonimStrictNondet", "extractedHttpComposition"])]:
+      let output = "build/js/" & stem & ".js"
+      let fixture = fixtureEdge("tests/http_projection_fixture.nim", output,
+        stem, defines)
+      testBuildActions.add(fixture)
+      testExecuteActions.add(scriptEdge(
+        "HTTP_PROJECTION_FIXTURE=" & output & " node " & projectionRunner,
+        stem, @[fixture], @[output] & projectionRunnerInputs))
+    testExecuteActions.add(scriptEdge(
+      "bash tests/check_http_projection_effects.sh",
+      "check_http_projection_effects", @[],
+      srcInputs & @["tests/check_http_projection_effects.sh",
+        "tests/check_http_projection_effects.mjs",
+        "tests/http_projection_fixture.nim"]))
+    testExecuteActions.add(scriptEdge(
+      "node tests/test_http_projection_mutations.mjs",
+      "http_projection_mutations", @[],
+      srcInputs & @["tests/test_http_projection_mutations.mjs",
+        "tests/http_projection_fixture.nim"] & projectionRunnerInputs))
 
     # Dev-only clock-injection-hook tests — gated at extraction on their
     # opt-in define so they never enter the graph in the standard build
@@ -227,13 +491,46 @@ package nim_everywhere:
     # is not part of the reprobuild build environment).
     when defined(asyncdispatchClockHook):
       for spec in asyncdispatchHookTestSpecs:
-        emitTestPair(spec.source, spec.binary,
+        emitNativeLeg(spec.source, spec.binary,
+          "test_asyncdispatch_fake_clock", @[],
           testBuildActions, testExecuteActions)
 
     when defined(chronosClockHook):
       for spec in chronosHookTestSpecs:
-        emitTestPair(spec.source, spec.binary,
+        emitNativeLeg(spec.source, spec.binary,
+          "test_chronos_fake_clock", @[],
           testBuildActions, testExecuteActions)
 
     discard collect("test", testExecuteActions)
     discard collect("test-builds", testBuildActions)
+
+# Node 24, for every JavaScript leg of the graph.
+#
+# ``tests/oracles/http_projection_80d4.json`` records the order in which Node
+# 24 runs Promise turns, and the two HTTP-projection fixture runs
+# (``nim_everywhere.js_script_execute.http_projection_fixture`` and
+# ``..._strict``) compare against it: they pass under every Node 24 measured
+# (24.11.1 to 24.21.0) and fail under every Node 20 and 22. So the floor is
+# 24, not the 20 the other legs would accept.
+#
+# The stdlib ``node`` package cannot be used for that floor yet: its only Nix
+# arm is ``nixpkgs#nodejs``, which is Node 22 at the canonical nixpkgs pin, so
+# ``uses: "node >=24"`` would be refused under ``--tool-provisioning=nix``
+# while every other mode realizes Node 24 (reprobuild-pm
+# issues/2026-12-06-the-node-package-realizes-node-22-in-nix-mode-and-node-24-everywhere-else.md).
+# Once the fleet's reprobuild pin carries the stdlib fix, delete this package
+# and go back to ``uses: "node >=24"``.
+#
+# ``executable nimEverywhereNode: name: "node"`` makes ``node`` the program
+# every mode looks for: nix mode takes ``bin/node`` from the realized store
+# path, and path mode (the flake dev shell, and the Node that
+# ``.github/scripts/setup-native-node.ps1`` installs on Windows) looks up
+# ``node`` on PATH. Both modes hold its ``--version`` to the ``>=24`` range.
+package nimEverywhereNode:
+  provisioning:
+    nixPackage "nixpkgs#nodejs_24", executablePath = "bin/node",
+      nixpkgsRev = CanonicalNixpkgsRev,
+      nixpkgsNarHash = CanonicalNixpkgsNarHash
+
+  executable nimEverywhereNode:
+    name: "node"

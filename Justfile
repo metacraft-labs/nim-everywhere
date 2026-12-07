@@ -1,7 +1,16 @@
 alias t := test
 alias fmt := format
 
-build: build-native build-js
+# The two standard entry points go through the build graph in repro.nim,
+# which carries every leg the direct recipes below run: the native default
+# backend, the -d:asyncBackend matrix (asyncdispatch, none, nginx, and the
+# chronos probe), the crypto-library override, build-js, and the whole of
+# test-js (the gate, the browser-response and HTTP-projection fixtures, their
+# guard scripts and mutation runners). The direct recipes stay for running
+# one slice by hand. A bare `repro build` builds the test binaries and JS
+# outputs, which is what CI builds.
+build:
+    repro build
 
 build-native:
     nim c --path:src tests/test_platform_smoke.nim
@@ -9,6 +18,8 @@ build-native:
     nim c --path:src tests/test_async_backend.nim
     nim c --path:src tests/test_fake_time.nim
     nim c --path:src tests/test_time_facade.nim
+    nim c --path:src tests/test_microtask_scheduler.nim
+    nim c --path:src tests/test_on_complete_timing.nim
     nim c --path:src tests/test_nimcache_is_worktree_local.nim
     nim c --path:src tests/test_rs256.nim
 
@@ -17,7 +28,8 @@ build-js:
     nim js --path:src tests/test_async_http.nim
     nim js --path:src tests/test_rs256.nim
 
-test: test-native test-js test-async-matrix test-time-matrix
+test:
+    repro test
 
 test-native:
     nim c -r --path:src tests/test_backend_hook.nim
@@ -36,6 +48,8 @@ test-js: test-browser-response test-browser-response-mutants test-http-projectio
     bash tools/nim-js-test-gate.sh --path:src tests/test_platform_smoke.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_async_http.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_rs256.nim
+    bash tools/nim-js-test-gate.sh --path:src tests/test_microtask_scheduler.nim
+    bash tools/nim-js-test-gate.sh --path:src tests/test_on_complete_timing.nim
 
 # Async backend matrix — exercise async_compat + fake_time under each
 # supported native backend (default/unset, asyncdispatch, chronos, none).
@@ -46,11 +60,13 @@ test-async-default:
     nim c -r --path:src tests/test_async_backend.nim
     nim c -r --path:src tests/test_fake_time.nim
     nim c -r --path:src tests/test_async_http.nim
+    nim c -r --path:src tests/test_on_complete_timing.nim
 
 test-async-asyncdispatch:
     nim c -r -d:asyncBackend=asyncdispatch --path:src tests/test_async_backend.nim
     nim c -r -d:asyncBackend=asyncdispatch --path:src tests/test_fake_time.nim
     nim c -r -d:asyncBackend=asyncdispatch --path:src tests/test_async_http.nim
+    nim c -r -d:asyncBackend=asyncdispatch --path:src tests/test_on_complete_timing.nim
 
 # chronos may not be installed in every local dev environment. The
 # preamble does a one-shot probe ("does this file compile with `import
@@ -60,7 +76,8 @@ test-async-chronos:
     @if nim check --hints:off -d:asyncBackend=chronos --path:src tests/test_async_backend.nim >/dev/null 2>&1; then \
       nim c -r -d:asyncBackend=chronos --path:src tests/test_async_backend.nim && \
       nim c -r -d:asyncBackend=chronos --path:src tests/test_fake_time.nim && \
-      nim c -r -d:asyncBackend=chronos --path:src tests/test_async_http.nim; \
+      nim c -r -d:asyncBackend=chronos --path:src tests/test_async_http.nim && \
+      nim c -r -d:asyncBackend=chronos --path:src tests/test_on_complete_timing.nim; \
     else \
       echo "[test-async-chronos] chronos not available on nimble path; skipping"; \
     fi
@@ -69,10 +86,11 @@ test-async-none:
     nim c -r -d:asyncBackend=none --path:src tests/test_fake_time.nim
     nim c -r -d:asyncBackend=none --path:src tests/test_async_backend.nim
     nim c -r -d:asyncBackend=none --path:src tests/test_async_http.nim
+    nim c -r -d:asyncBackend=none --path:src tests/test_on_complete_timing.nim
 
 test-async-matrix: test-async-nginx test-async-default test-async-asyncdispatch test-async-chronos test-async-none
 
-# Time-facade matrix — NE-Time-M0. Exercises the expanded time facade
+# Time-facade matrix. Exercises the expanded time facade
 # (monotonicNowMs, withTimeout, scheduleAt, scheduleEvery, cancelTimer)
 # under every supported native backend. Mirrors the structure of
 # `test-async-*` above; chronos is gated behind a `nim check` probe
@@ -80,23 +98,27 @@ test-async-matrix: test-async-nginx test-async-default test-async-asyncdispatch 
 
 test-time-facade-default:
     nim c -r --path:src tests/test_time_facade.nim
+    nim c -r --path:src tests/test_microtask_scheduler.nim
 
 test-time-facade-asyncdispatch:
     nim c -r -d:asyncBackend=asyncdispatch --path:src tests/test_time_facade.nim
+    nim c -r -d:asyncBackend=asyncdispatch --path:src tests/test_microtask_scheduler.nim
 
 test-time-facade-chronos:
     @if nim check --hints:off -d:asyncBackend=chronos --path:src tests/test_time_facade.nim >/dev/null 2>&1; then \
-      nim c -r -d:asyncBackend=chronos --path:src tests/test_time_facade.nim; \
+      nim c -r -d:asyncBackend=chronos --path:src tests/test_time_facade.nim && \
+      nim c -r -d:asyncBackend=chronos --path:src tests/test_microtask_scheduler.nim; \
     else \
       echo "[test-time-facade-chronos] chronos not available on nimble path; skipping"; \
     fi
 
 test-time-facade-none:
     nim c -r -d:asyncBackend=none --path:src tests/test_time_facade.nim
+    nim c -r -d:asyncBackend=none --path:src tests/test_microtask_scheduler.nim
 
 test-time-matrix: test-time-facade-default test-time-facade-asyncdispatch test-time-facade-chronos test-time-facade-none
 
-# NE-Time-Fork-Chronos hook recipes.
+# chronos clock-injection-hook recipes.
 #
 # Local dev recipes; requires `~/metacraft/nim-chronos` clone on the
 # `clock-injection-hook` branch. Not wired into the umbrella `test`
@@ -120,7 +142,7 @@ test-time-facade-chronos-hook:
       echo "[test-time-facade-chronos-hook] chronos hook not available; skipping"; \
     fi
 
-# NE-Time-Fork-Asyncdispatch hook recipes.
+# asyncdispatch clock-injection-hook recipes.
 #
 # Local dev recipes; requires `~/metacraft/codetracer-nim` clone on the
 # `clock-injection-hook` branch (the Nim fork carrying the patched
@@ -157,6 +179,8 @@ lint-nim:
     nim check --path:src tests/test_async_backend.nim
     nim check --path:src tests/test_fake_time.nim
     nim check --path:src tests/test_time_facade.nim
+    nim check --path:src tests/test_microtask_scheduler.nim
+    nim check --path:src tests/test_on_complete_timing.nim
 
 lint-nix:
     nixfmt --check flake.nix
@@ -164,7 +188,7 @@ lint-nix:
 format: format-nim format-nix
 
 format-nim:
-    nimpretty src/nim_everywhere.nim src/nim_everywhere/*.nim tests/test_async_backend.nim tests/test_async_http.nim tests/test_fake_time.nim tests/test_platform_smoke.nim tests/test_time_facade.nim
+    nimpretty src/nim_everywhere.nim src/nim_everywhere/*.nim tests/test_async_backend.nim tests/test_async_http.nim tests/test_fake_time.nim tests/test_platform_smoke.nim tests/test_time_facade.nim tests/test_microtask_scheduler.nim tests/test_on_complete_timing.nim
 
 format-nix:
     nixfmt flake.nix
@@ -185,6 +209,8 @@ test-async-nginx:
     nim c -r -d:asyncBackend=nginx --path:src tests/test_fake_time.nim
     nim c -r -d:asyncBackend=nginx --path:src tests/test_time_facade.nim
     nim c -r -d:asyncBackend=nginx --path:src tests/test_backend_hook.nim
+    nim c -r -d:asyncBackend=nginx --path:src tests/test_microtask_scheduler.nim
+    nim c -r -d:asyncBackend=nginx --path:src tests/test_on_complete_timing.nim
 
 # Native fetch/Response/stream integration in Node; Chromium consumer coverage
 # exercises the same primitive beneath both buffered public facades.
@@ -209,8 +235,17 @@ test-http-projection:
     bash tests/check_http_projection_effects.sh
     node tests/test_http_projection_mutations.mjs
 
-# Compile each workflow-selected engine's real reader against the shipping lock.
-# Needs an adjacent Reprobuild Git checkout containing the selected revision
-# (or --reprobuild <dir> with a source tree of that revision) and python3.
+# Compile the CI engine's real reader (the fleet Reprobuild pin) against the
+# shipping lock. Needs adjacent metacraft-github-actions (pins/reprobuild.json)
+# and Reprobuild Git checkouts, the latter containing the pinned revision
+# (or --reprobuild <dir> with a source tree of that revision), and python3.
 test-ci-engine-lock:
     python3 tests/test_ci_engine_reads_committed_lock.py
+
+# The windows-x64 native Nim binding's tarball identity and store-root
+# location check (.github/scripts/native-nim-tarball-identity.ps1), against
+# fixtures: it must accept the reviewed layout and refuse a wrong digest and a
+# reparse-point alias. Needs PowerShell 7 (`pwsh`) on PATH; on Linux without
+# it: nix shell nixpkgs#powershell.
+test-native-nim-binding:
+    pwsh -NoProfile -NonInteractive -File tests/test_bind_selected_native_nim.ps1

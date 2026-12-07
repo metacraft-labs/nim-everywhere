@@ -95,6 +95,26 @@ else:
     export asyncdispatch
     type PlatformFuture*[T] = Future[T]
 
+    proc addDeferredCallback(future: FutureBase;
+                             cb: proc() {.closure, gcsafe.}) =
+      ## `addCallback`, except that `cb` never runs inside this call or
+      ## inside the `complete` / `fail` that settles `future`: it is queued
+      ## on the dispatcher and runs when the loop is next driven.
+      ##
+      ## std's `addCallback` hands a settled future's callback to
+      ## `callSoon`, and so does `complete` for a pending one. `callSoon`
+      ## runs its argument INLINE until `getGlobalDispatcher()` has installed
+      ## `callSoonProc` on this thread ("Loop not initialized yet", in
+      ## `std/asyncfutures`), and queues it from then on. Left alone, the
+      ## same subscription would call back at once or on a later turn
+      ## depending on whether anything earlier on the thread had created the
+      ## dispatcher. Creating it here makes the later turn the only outcome,
+      ## which is what the JS arm (`pendingCallbacks`) and chronos (whose
+      ## `callSoon` always queues) already do. The dispatcher is the one
+      ## `poll`, `waitFor` and `drainPlatformCallbacks` drive anyway.
+      discard getGlobalDispatcher()
+      future.addCallback(cb)
+
     when platformIsWasm:
       # ---------------------------------------------------------------
       # THE WASM ARM OF THE DISPATCHER PUMP.
@@ -157,12 +177,15 @@ else:
         ## queued, without entering the selector.
         ##
         ## `getGlobalDispatcher()` is called for its side effect as well as
-        ## its value: it is what installs `asyncfutures.callSoonProc`. Until
-        ## something does, `callSoon` runs its argument INLINE ("Loop not
-        ## initialized yet"), so a future completed before the first drain
-        ## delivers its callback immediately and one completed after it does
-        ## not. `poll(0)` initialises the dispatcher the same way, so this
-        ## arm inherits that behaviour rather than inventing a second one.
+        ## its value: it is what installs `asyncfutures.callSoonProc`, as
+        ## `poll(0)` does on the native branch. Until something does,
+        ## `callSoon` runs its argument INLINE ("Loop not initialized yet").
+        ## `onComplete` / `onCompleteVoid` do not depend on this call: they
+        ## create the dispatcher themselves when they subscribe
+        ## (`addDeferredCallback`), so their callbacks always wait for a
+        ## drain. What still meets the inline case is code that calls std's
+        ## `addCallback` or `callSoon` directly before anything has created
+        ## the dispatcher; this arm treats it exactly as the native one does.
         let p = getGlobalDispatcher()
 
         # 1. Due timers, smallest `finishAt` first — `processTimers`'s loop.
@@ -312,6 +335,27 @@ proc drainPlatformCallbacks*() =
 
 proc onComplete*[T](future: PlatformFuture[T]; onSuccess: proc(value: T);
                     onError: proc(message: string)) =
+  ## Call `onSuccess` with the future's value once it completes, or
+  ## `onError` with the message of the error it failed with.
+  ##
+  ## **When.** On every backend with an event loop (JS, asyncdispatch,
+  ## nginx, chronos) the callback never runs synchronously: not inside this
+  ## call, even when `future` has already settled, and not inside the
+  ## `complete` / `fail` that settles a pending one. It runs when the loop is
+  ## next driven: on native, at the next `drainPlatformCallbacks`, `poll` or
+  ## `waitFor`; on JS, the callback of a future made by
+  ## `newCompletedFuture` / `newFailedFuture` at the next
+  ## `drainPlatformCallbacks` (the arm queues it on `pendingCallbacks`), and
+  ## any other future's at the microtask checkpoint after it settles (the
+  ## Promise's `then`). That holds whatever the state of the loop,
+  ## including before anything has created the std dispatcher: on the
+  ## asyncdispatch and nginx arms this call creates it (std's `callSoon`
+  ## would otherwise run the callback inline until one exists). A caller can
+  ## therefore treat a settled future and a pending one the same way.
+  ##
+  ## `-d:asyncBackend=none` has no loop, so nothing could run a deferred
+  ## callback: there the callback runs inside this call for a settled
+  ## future, and inside `complete` / `fail` for a pending one.
   when defined(js):
     if isSyncResolved(future):
       let value = getSyncValue[T](future)
@@ -352,8 +396,15 @@ proc onComplete*[T](future: PlatformFuture[T]; onSuccess: proc(value: T);
             except Exception: discard
       {.pop.}
       f.addCallback(trampoline, cast[pointer](f))
-    else:
+    elif asyncBackend == "none":
       future.addCallback proc() =
+        {.cast(gcsafe).}:
+          if future.failed:
+            onError(future.readError.msg)
+          else:
+            onSuccess(future.read)
+    else:
+      future.addDeferredCallback proc() =
         {.cast(gcsafe).}:
           if future.failed:
             onError(future.readError.msg)
@@ -362,6 +413,10 @@ proc onComplete*[T](future: PlatformFuture[T]; onSuccess: proc(value: T);
 
 proc onCompleteVoid*(future: PlatformFuture[void]; onSuccess: proc();
                      onError: proc(message: string)) =
+  ## `onComplete` for a `Future[void]`: `onSuccess` takes no value. The
+  ## timing contract is `onComplete`'s: on every backend with an event loop
+  ## the callback never runs synchronously, settled future or not; on
+  ## `-d:asyncBackend=none` it runs inline.
   when defined(js):
     if isSyncResolved(future):
       pendingCallbacks.add(proc() = onSuccess())
@@ -393,8 +448,15 @@ proc onCompleteVoid*(future: PlatformFuture[void]; onSuccess: proc();
             except Exception: discard
       {.pop.}
       f.addCallback(trampoline, cast[pointer](f))
-    else:
+    elif asyncBackend == "none":
       future.addCallback proc() =
+        {.cast(gcsafe).}:
+          if future.failed:
+            onError(future.readError.msg)
+          else:
+            onSuccess()
+    else:
+      future.addDeferredCallback proc() =
         {.cast(gcsafe).}:
           if future.failed:
             onError(future.readError.msg)
@@ -406,6 +468,7 @@ proc onComplete*(future: PlatformFuture[void]; onSuccess: proc();
   ## Convenience overload for `Future[void]` so callers can write
   ## `fut.onComplete(proc() = ..., proc(m: string) = ...)` symmetrically
   ## with the typed `onComplete[T]` form.
+  ## The timing contract is `onComplete[T]`'s.
   onCompleteVoid(future, onSuccess, onError)
 
 proc newCompletedFuture*[T](value: T): PlatformFuture[T] =

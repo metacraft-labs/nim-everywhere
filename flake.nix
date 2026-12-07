@@ -4,7 +4,7 @@
   inputs = {
     nixos-modules.url = "github:metacraft-labs/devops-modules";
     standard-hook-source = {
-      url = "github:metacraft-labs/devops-modules/a69415adff173f1a1649f3e27360fe10c53af3c8";
+      url = "github:metacraft-labs/devops-modules/cfdc99a361623131404e7c79a657d74a614125b9";
       flake = false;
     };
     nixpkgs.follows = "nixos-modules/nixpkgs-unstable";
@@ -126,11 +126,23 @@
                 bash
                 just
                 nodejs
+                # `nim_everywhere/rs256` dlopens libcrypto by soname, and its
+                # test requires it on Linux. The test graph's rs256 runs name
+                # the `openssl` package; this puts it on PATH for path-mode
+                # tool resolution.
+                openssl
                 nixfmt-rfc-style
                 pre-commit
                 python3
               ]
               ++ preCommit.enabledPackages;
+            # The loader path for that dlopen. Path-mode tool resolution
+            # gives a run edge the `openssl` executable but not its library
+            # directory, so the shell supplies it, as the nixpkgs `nim`
+            # wrapper did for `nim c -r` (it exports openssl's lib to the
+            # program it runs). Nix-mode provisioning, which CI uses on
+            # Linux, provides it from the declared package instead.
+            LD_LIBRARY_PATH = "${pkgs.openssl.out}/lib";
             shellHook = ''
               ${ownRepoOnly installGitHooks}
             '';

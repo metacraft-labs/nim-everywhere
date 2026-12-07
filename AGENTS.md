@@ -19,11 +19,13 @@ Structure:
   FakeAsyncContext retains time precedence. Raw entry points avoid recursion.
 - `src/nim_everywhere/time.nim` (NE-Time-M0): the expanded time facade —
   `sleepFor`, `monotonicNowMs`, `withTimeout`, `scheduleAt`,
-  `scheduleEvery`, `cancelTimer`, `TimerHandle`. Every primitive routes
+  `scheduleEvery`, `cancelTimer`, `TimerHandle`, `scheduleMicrotask`
+  (after the current turn, before any timer). Every primitive routes
   through `FakeAsyncContext` when one is installed; otherwise falls
   through to the backend's native primitives.
 - `src/nim_everywhere/fake_time.nim`: `FakeAsyncContext` with
-  `install`/`uninstall`/`advance`/`runPending`/`now`.
+  `install`/`uninstall`/`advance`/`runPending`/`now`, and a microtask
+  queue (`scheduleMicrotask`, `runMicrotasks`).
 - `src/nim_everywhere/platform.nim`: filesystem, clock, HTTP, JSON, and
   event-loop seams.
 - `src/nim_everywhere/http.nim`: cross-target HTTP transport.

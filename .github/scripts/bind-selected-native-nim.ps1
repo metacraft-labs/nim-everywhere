@@ -1,11 +1,12 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'native-nim-tarball-identity.ps1')
 if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'X64') { throw 'Native x64 Nim binding does not qualify ARM64.' }
 $root = [System.IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)
 $head = (& git -C $root rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw 'Native Nim source HEAD is not the current tested checkout.' }
 $before = [ordered]@{}
-foreach ($relative in @('repro.nim', 'repro.lock', 'flake.lock', 'config.nims', 'Justfile', '.github/scripts/bind-selected-native-nim.ps1')) {
+foreach ($relative in @('repro.nim', 'repro.lock', 'flake.lock', 'config.nims', 'Justfile', '.github/scripts/bind-selected-native-nim.ps1', '.github/scripts/native-nim-tarball-identity.ps1')) {
   $before[$relative] = (Get-FileHash -LiteralPath (Join-Path $root $relative) -Algorithm SHA256).Hash
 }
 $proof = [ordered]@{ sourceHead=$head; sourceFiles=$before; scope='Same action-selected acquired native x64 Nim for original crosschecks; no historical compiler transfer' }
@@ -50,7 +51,6 @@ try {
   $profile = $profiles[0]
   $expectedVersion = '2.2.10'
   if ($profile.installMethod -eq 'path') {
-    $expectedVersion = '2.2.8'
     # REVIEWED IDENTITY, re-reviewed 2026-11-18 for the fleet-pinned engine
     # (operator decision on isonim-pm issues/2026-11-18-nim-libvterm-windows-
     # x64-native-nim-binding-rejects-the-nim-the-fleet-pinned-engine-selects.md,
@@ -64,18 +64,158 @@ try {
     # on hosts that ran a reprobuild release job (observed on win-ci-bare-001),
     # giving 1670A23F... (verified: the archive's nim.exe with that one field
     # set to 134217728 hashes to exactly that). These two exact identities are
-    # the whole review; there is no pattern. The review binds to the engine
-    # source revision below, so a new engine pin is a deliberate re-review.
-    $reviewedEngine = '84b459adda91535f0b89424dfc95aa34bfa67a32'
-    $engineHead = (& git -C (Join-Path $root '.reprobuild-src') rev-parse HEAD).Trim()
-    if ($LASTEXITCODE -ne 0 -or $engineHead -ne $reviewedEngine) { throw "The reviewed native Nim identity covers reprobuild $reviewedEngine, not '$engineHead'; re-review the Nim the new engine provisions." }
+    # the whole review; there is no pattern.
+    #
+    # The review binds to the Reprobuild commit whose engine provisions the
+    # Nim, keyed by that commit. CI runs the fleet pin, `pins/reprobuild.json`
+    # in metacraft-labs/metacraft-github-actions, which setup-dev-env reports
+    # as `repro-commit` (REPRO_COMMIT here, with its origin in REPRO_ORIGIN).
+    # A pin bump therefore needs a new entry from someone who re-reviewed the
+    # Nim the new engine provisions. An entry is copied forward under a new key
+    # only when the provisioning files are byte-identical to a reviewed
+    # commit's, and it then names that commit and who verified it (manager
+    # answer (1) of 2026-11-27, metacraft-pm
+    # milestones/Single-Tool-Pins.milestones.org). A commit with no entry
+    # fails closed.
+    $reviewedPathNim = @{
+      # d1bf1f06 (v0.2.34). Re-reviewed in 0767c5c (2026-11-25): the same
+      # Nim 2.2.8 x64 archive into the same prefix, and a byte-identical
+      # windows/raise-nim-stack.ps1, so both identities above still hold.
+      'd1bf1f065aca01b90c3bbdddc57d14e977f49e1a' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # e6c41d0a (v0.2.38): carried forward from reviewed rev d1bf1f06,
+      # byte-identical (verified by tool-pins agent, 2026-11-27). The Nim
+      # provisioning is the same at both commits: windows/ensure-nim.ps1 and
+      # windows/raise-nim-stack.ps1 are byte-identical, toolchain-versions.env
+      # keeps NIM_VERSION=2.2.8 and NIM_WIN_X64_SHA256, and the
+      # toolchain-utils.ps1 changes touch only the PE import / DLL closure
+      # audit, which ensure-nim.ps1 does not call. The version, the archive
+      # sha256 and both nim.exe identities below were recomputed from
+      # nim-lang.org's nim-2.2.8_x64.zip (unpatched, and with
+      # SizeOfStackReserve set to 134217728) and equal the d1bf1f06 entry.
+      'e6c41d0ab7b5f85cb41059064320c787bc14ca6c' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # 89a3b0f5 (v0.2.38): carried forward from reviewed rev e6c41d0a,
+      # byte-identical (verified by the ct-review agent, 2026-11-30).
+      # windows/ensure-nim.ps1, raise-nim-stack.ps1, toolchain-utils.ps1 and
+      # toolchain-versions.env have the same git blobs at both commits, and
+      # no file under windows/ or any Nim package recipe changes between
+      # them, so the Nim the engine provisions is the same.
+      '89a3b0f57f7a95a832aff040c38c5ef065545d87' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # 44152a6d (v0.2.38): carried forward from reviewed rev 89a3b0f5,
+      # byte-identical (verified by the ct-review agent, 2026-12-01).
+      # windows/ensure-nim.ps1, raise-nim-stack.ps1, toolchain-utils.ps1 and
+      # toolchain-versions.env have the same git blobs at both commits, and
+      # no file under windows/ or any Nim package recipe changes between
+      # them, so the Nim the engine provisions is the same.
+      '44152a6de092454d28de1e37192adced0329362b' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # bfcb795f (v0.2.38): carried forward from reviewed rev 44152a6d,
+      # byte-identical (verified by the ct-review agent, 2026-12-02).
+      # windows/ensure-nim.ps1, raise-nim-stack.ps1, toolchain-utils.ps1 and
+      # toolchain-versions.env have the same git blobs at both commits, and
+      # no file under windows/ or any Nim package recipe changes between
+      # them, so the Nim the engine provisions is the same.
+      'bfcb795f7272b1c3fb878ebea1da044ce154f722' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # 3e219067 (v0.2.38): carried forward from reviewed rev bfcb795f
+      # (reviewed by the ct-review agent, 2026-12-03). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1 and toolchain-versions.env
+      # have the same git blobs at both commits and nothing under windows/
+      # changes, so the Nim the engine provisions (version, archive, nim.exe)
+      # is the same. The Nim package recipe did change (eec0aacecb, nim.nim
+      # +64/-25): it only chooses the debug-information flags of `nim c`
+      # edges (-g0 and -Wl,-S for the gcc family, --debugger:native for
+      # debugInfo=full) and does not touch provisioning.
+      '3e219067023a25db49132c427de19227ef2be12c' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # 7c1fa573 (v0.2.38): carried forward from reviewed rev 3e219067
+      # (reviewed by the ct-review agent, 2026-12-04). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1, toolchain-versions.env and
+      # the three nim.nim recipes are unchanged in 3e219067..7c1fa573, so the
+      # Nim the engine provisions (version, archive, nim.exe) is the same.
+      '7c1fa573fbc9349c979669fb8c20e5d6ca071cc5' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # 966f1503 (v0.2.38): carried forward from reviewed rev 7c1fa573
+      # (reviewed by the ct-review agent, 2026-12-05). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1, toolchain-versions.env and
+      # the three nim.nim recipes are unchanged in 7c1fa573..966f1503, so the
+      # Nim the engine provisions (version, archive, nim.exe) is the same.
+      '966f1503976a41df11c0e693142eb0e971e43058' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # d525c28b (v0.2.38): carried forward from reviewed rev 966f1503
+      # (reviewed by the ct-review agent, 2026-12-06). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1, toolchain-versions.env and
+      # the three nim.nim recipes are unchanged in 966f1503..d525c28b, so the
+      # Nim the engine provisions (version, archive, nim.exe) is the same.
+      'd525c28bd5422b41ab669c34ce90ec506b563d38' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+    }
+    if ($env:REPRO_ORIGIN -ne 'pin') { throw "The reviewed native Nim follows the fleet Reprobuild pin; setup-dev-env reported origin '$($env:REPRO_ORIGIN)'." }
+    $engine = "$env:REPRO_COMMIT"
+    if ($engine -notmatch '^[0-9a-f]{40}$') { throw "setup-dev-env reported no full Reprobuild commit (REPRO_COMMIT='$engine')." }
+    if (-not $reviewedPathNim.ContainsKey($engine)) { throw "No reviewed native Nim entry for reprobuild $engine; re-review the Nim that engine provisions and add it, with who reviewed it, to `$reviewedPathNim in .github/scripts/bind-selected-native-nim.ps1." }
+    $review = $reviewedPathNim[$engine]
+    $expectedVersion = $review.version
     if ([string]::IsNullOrEmpty($env:LOCALAPPDATA)) { throw 'LOCALAPPDATA is unset; cannot locate the engine-provisioned Nim.' }
-    $reviewedPrefix = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'reprobuild\toolchains\nim\2.2.8\prebuilt\nim-2.2.8'))
-    $reviewedArchiveSha = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
-    $reviewedIdentities = @(
-      @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
-      @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
-    )
+    $reviewedPrefix = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "reprobuild\toolchains\nim\$expectedVersion\prebuilt\nim-$expectedVersion"))
+    $reviewedArchiveSha = $review.archiveSha256
+    $reviewedIdentities = $review.identities
     $nim = [System.IO.Path]::GetFullPath($profile.resolvedExecutablePath)
     $reviewed = @($reviewedIdentities | Where-Object { $_.blake3 -eq $profile.resolvedExecutableDigest })
     if ($reviewed.Count -ne 1 -or $profile.packageSelector -ne 'nim' -or $profile.packageId -ne 'nim' -or $profile.executableName -ne 'nim' -or $profile.declaredExecutablePath -ne 'nim' -or $nim -ne (Join-Path $reviewedPrefix 'bin\nim.exe') -or $profile.selectedStorePath -ne '' -or $profile.lockIdentity -ne '' -or @($profile.realizedStorePaths).Count -ne 0 -or $profile.tarballUrl -ne '' -or $profile.tarballSha256 -ne '') { throw 'Unreviewed native PATH Nim profile.' }
@@ -117,70 +257,20 @@ try {
       if (-not $files.Contains($required)) { throw "Missing native PATH standard library: $required" }
     }
     $proof.nativePathMatchedFiles = $files
-    $proof.bindingVariant = 'already-selected-native-path-2.2.8'
+    $proof.bindingVariant = "already-selected-native-path-$expectedVersion"
+    $proof.reviewedEngine = $engine
   } else {
-  $archiveSha = 'e6eaf87df71f83629a8877ac496bcd8cdb7755f9e860b982bb0b886e38eac1c3'
-  # Ordered [name, actual, expected] comparisons: the same conjuncts as before,
-  # but a refusal now names every field that differs (values are hashes, URLs
-  # and ids only) and which keyed inspection entry supplied the profile.
-  $acquisitionChecks = @(
-    ,@('packageSelector', $profile.packageSelector, 'nim')
-    ,@('executableName', $profile.executableName, 'nim')
-    ,@('packageId', $profile.packageId, 'nim@2.2.10')
-    ,@('installMethod', $profile.installMethod, 'tarball')
-    ,@('archiveType', $profile.archiveType, 'zip')
-    ,@('stripComponents', $profile.stripComponents, 1)
-    ,@('tarballSha256', $profile.tarballSha256, $archiveSha)
-    ,@('tarballUrl', $profile.tarballUrl, 'https://github.com/metacraft-labs/nim/releases/download/nim-2.2.10-vccexe-8910b50d2d21ca1a3e982fe8b8b9bf0d8832e633/nim-2.2.10-vccexe-8910b50d2d21ca1a3e982fe8b8b9bf0d8832e633-windows-x64.zip')
-    ,@('tarballSelectedUrl', $profile.tarballSelectedUrl, $profile.tarballUrl)
-    ,@('declaredExecutablePath', $profile.declaredExecutablePath, 'bin/nim.exe')
-    ,@('resolvedExecutableDigest', $profile.resolvedExecutableDigest, 'blake3:b5e0e2d606410f1a0b64c4d29d6638e844ac0183f040cc09e7c325405b6870f7')
-  )
-  $acquisitionMismatches = @($acquisitionChecks | Where-Object { $_[1] -ne $_[2] } | ForEach-Object { "$($_[0]): actual=<$($_[1])> expected=<$($_[2])>" })
-  if ($acquisitionMismatches.Count -ne 0) {
-    throw ('Selected Nim acquisition identity differs from the reviewed current profile.' + [Environment]::NewLine + ($acquisitionMismatches -join [Environment]::NewLine) + [Environment]::NewLine + "chosen inspection entry: $inspectionPath" + [Environment]::NewLine + "keyed entries seen: $($entryCount); distinct Nim identities: $($selected.Count)")
-  }
-  $prefix = [System.IO.Path]::GetFullPath($profile.selectedStorePath)
-  $prefixParent = [System.IO.Path]::GetFullPath((Join-Path $root '.repro/build/repro/tool-store/prefixes/nim'))
-  if ([System.IO.Path]::GetDirectoryName($prefix) -ne $prefixParent -or $profile.lockIdentity -ne "tarball:nim@2.2.10:sha256:$archiveSha" -or $profile.realizationBoundary -ne $profile.selectedStorePath -or @($profile.realizedStorePaths).Count -ne 1 -or $profile.realizedStorePaths[0] -ne $profile.selectedStorePath) { throw 'Foreign or ambiguous Nim prefix.' }
-  $cursor = $prefix
-  while ($cursor.Length -gt $root.Length) {
-    if ((Get-Item -LiteralPath $cursor).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Selected Nim prefix traverses a reparse-point alias.' }
-    $cursor = [System.IO.Path]::GetDirectoryName($cursor)
-  }
-  if ($cursor -ne $root) { throw 'Selected Nim prefix is not within the owning source root.' }
-  $nim = Join-Path $prefix 'bin/nim.exe'
-  if ([System.IO.Path]::GetFullPath($profile.resolvedExecutablePath) -ne [System.IO.Path]::GetFullPath($nim)) { throw 'Selected Nim executable does not match its acquired prefix.' }
-  $archive = Join-Path $root ".repro/build/repro/tool-store/downloads/$archiveSha.archive"
-  if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $archiveSha) { throw 'Missing or wrong acquired Nim archive.' }
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
-  $files = [ordered]@{}
-  try {
-    $nimEntries = @($zip.Entries | Where-Object { $_.FullName -match '^[^/]+/bin/nim.exe$' })
-    if ($nimEntries.Count -ne 1) { throw 'Missing or ambiguous archive Nim executable.' }
-    $archiveRoot = $nimEntries[0].FullName.Substring(0, $nimEntries[0].FullName.Length - 'bin/nim.exe'.Length)
-    $entries = @($zip.Entries | Where-Object { $_.FullName -eq $nimEntries[0].FullName -or $_.FullName.StartsWith($archiveRoot + 'config/') -or $_.FullName.StartsWith($archiveRoot + 'lib/') })
-    foreach ($entry in $entries) {
-      if ($entry.FullName.EndsWith('/')) { continue }
-      $relative = $entry.FullName.Substring($archiveRoot.Length)
-      if ($relative -match '(^|/)\.\.(/|$)' -or $files.Contains($relative)) { throw 'Unsafe or duplicate Nim archive member.' }
-      $path = [System.IO.Path]::GetFullPath((Join-Path $prefix $relative))
-      if (-not $path.StartsWith($prefix + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) { throw 'Nim archive member escapes prefix.' }
-      $item = Get-Item -LiteralPath $path
-      if ($item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { throw 'Nim member is not a regular acquired file.' }
-      $stream = $entry.Open()
-      $algorithm = [System.Security.Cryptography.SHA256]::Create()
-      try { $archiveFileSha = ([BitConverter]::ToString($algorithm.ComputeHash($stream))).Replace('-', '') }
-      finally { $stream.Dispose(); $algorithm.Dispose() }
-      $fileSha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-      if ($fileSha -ne $archiveFileSha) { throw "Selected Nim differs from acquired archive: $relative" }
-      $files[$relative] = $fileSha
-    }
-  } finally { $zip.Dispose() }
-  foreach ($required in @('bin/nim.exe', 'config/nim.cfg', 'lib/system.nim', 'lib/pure/times.nim', 'lib/std/monotimes.nim', 'lib/pure/asyncdispatch.nim')) {
-    if (-not $files.Contains($required)) { throw "Missing acquired Nim closure member: $required" }
-  }
+  # The tarball route: the reviewed Nim 2.2.10 archive realized by repro in
+  # its shared store. The identity, the store-root location (moved there by
+  # the operator ruling of 2026-12-06, see native-nim-tarball-identity.ps1)
+  # and the per-file comparison with the archive are checked there, so that
+  # tests/test_bind_selected_native_nim.ps1 can drive the same code.
+  $reviewedTarball = Get-ReviewedNimTarballIdentity
+  $archiveSha = $reviewedTarball.archiveSha256
+  $tarball = Assert-ReviewedNimTarball -SelectedProfile $profile -StoreRoot (Resolve-ReproStoreRoot) -Reviewed $reviewedTarball -InspectionPath $inspectionPath -EntryCount $entryCount -IdentityCount $selected.Count
+  $prefix = $tarball.prefix
+  $nim = $tarball.nim
+  $files = $tarball.files
   }
   $bytes = [System.IO.File]::ReadAllBytes($nim)
   if ($bytes.Length -lt 64 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) { throw 'Invalid native Nim PE.' }

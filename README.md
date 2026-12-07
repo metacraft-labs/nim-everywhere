@@ -9,7 +9,8 @@ It currently exposes:
 - async compatibility helpers for callback-based code that targets both
   native Nim and Nim JS
 - a full time-related facade (`sleepFor`, `monotonicNowMs`, `withTimeout`,
-  `scheduleAt`, `scheduleEvery`, `cancelTimer`, plus an opaque `TimerHandle`)
+  `scheduleAt`, `scheduleEvery`, `cancelTimer`, `scheduleMicrotask`, plus an
+  opaque `TimerHandle`)
   that routes through a thread-local `FakeAsyncContext` when one is installed
   and falls through to backend-native primitives otherwise — see
   [`src/nim_everywhere/time.nim`](src/nim_everywhere/time.nim)
@@ -48,6 +49,13 @@ cancelTimer(h)
 let timer = scheduleEvery(500, proc() = echo "tick")
 # … later: cancelTimer(timer)
 
+# Run soon: after the current synchronous turn, before any timer (even a
+# `scheduleAt(0, …)` queued earlier), in FIFO order. JS `queueMicrotask`;
+# on asyncdispatch / nginx / chronos the next dispatcher turn; a Defect
+# under `-d:asyncBackend=none` without a fake context.
+let m = scheduleMicrotask(proc() = echo "soon")
+cancelTimer(m)                                    # cancellable like a timer
+
 # Race a future against a deadline; returns Option[T].
 proc fetchProfile(): PlatformFuture[Profile] = ...
 discard withTimeout(fetchProfile(), 200).onComplete(
@@ -60,7 +68,10 @@ discard withTimeout(fetchProfile(), 200).onComplete(
 ```
 
 Tests install a `FakeAsyncContext` from `nim_everywhere/fake_time` to drive
-every primitive synchronously without waiting on the OS clock. See
+every primitive synchronously without waiting on the OS clock. Microtasks
+queued under a context go on its own FIFO queue: `runMicrotasks()` runs only
+them, and `runPending()` / `advance(ms)` run them before the first timer and
+after every timer callback, as a browser does between two tasks. See
 `tests/test_time_facade.nim` for the canonical patterns and
 `isonim-examples/tests/test_async_perf_demo.nim` for downstream usage.
 
@@ -74,10 +85,12 @@ direnv exec /home/zahary/metacraft/nim-everywhere just test-js
 ### Platform interception
 
 Import `nim_everywhere/backend` to install a `PlatformBackendHook` for
-monotonic reads, timers, and HTTP requests. Install `nil` to restore the
-platform defaults. An installed `FakeAsyncContext` takes precedence over
-time hooks. Implementations can delegate through `sleepForRaw`,
-`scheduleAtRaw`, and `fetchHttpRaw` without recursively entering the hook.
+monotonic reads, timers, microtasks, and HTTP requests. Install `nil` to
+restore the platform defaults. An installed `FakeAsyncContext` takes
+precedence over time hooks. A hook without a `microtask` entry receives a
+microtask as a 0 ms timer through `schedule`. Implementations can delegate
+through `sleepForRaw`, `scheduleAtRaw`, `scheduleMicrotaskRaw`, and
+`fetchHttpRaw` without recursively entering the hook.
 Cancellation is forwarded to the hook and prevents queued timer delivery.
 
 Browser backend implementations can delegate through
