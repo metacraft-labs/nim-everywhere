@@ -1,13 +1,33 @@
 ## NE-Async-M0 fake-time tests.
 ##
 ## Verifies `FakeAsyncContext` and its integration with `sleepFor`
-## across every native backend. The "100 ops under 100 ms wall-clock"
-## test is the headline assertion for the milestone — it proves that
-## the fake clock decouples test time from real time even when the
-## underlying async backend is fully real.
+## across every native backend. The "100 simulated sleeps without
+## waiting on real time" test is the headline assertion for the
+## milestone — it proves that the fake clock decouples test time from
+## real time even when the underlying async backend is fully real.
 
 import std/[times, unittest]
 import nim_everywhere
+
+# The number of timers the active backend's real event loop holds. A real
+# timer is the only thing that can make the backend's poll wait on the real
+# clock: asyncdispatch's `poll(0)` (what `drainPlatformCallbacks` calls)
+# computes its select timeout from the next real timer, clamped to the
+# 0 ms it is given, and chronos's drain skips `poll()` entirely when it
+# has neither callbacks nor timers. So "no real timer exists" is the
+# direct, host-speed-independent form of "the drain cannot wait".
+when asyncBackend in ["", "asyncdispatch", "nginx"]:
+  # nginx pumps the same std/asyncdispatch dispatcher (see async_compat).
+  import std/heapqueue
+  proc realTimerCount(): int = getGlobalDispatcher().timers.len
+elif asyncBackend == "chronos":
+  # Qualified for the same `len` ambiguity async_compat's
+  # `chronosHasTimers` works around.
+  import std/heapqueue as stdHeapqueue
+  proc realTimerCount(): int = stdHeapqueue.len(getThreadDispatcher().timers)
+else:
+  # `none` has no event loop, so there is no real timer to register.
+  proc realTimerCount(): int = 0
 
 suite "FakeAsyncContext":
   test "advance fires scheduled callbacks at-or-before the new time":
@@ -76,10 +96,32 @@ suite "FakeAsyncContext":
     outer.uninstall()
     check currentFakeContext() == nil
 
-  test "100 ops complete in well under 100 ms wall-clock":
+  test "100 simulated 30 ms sleeps complete without waiting on real time":
+    # Intent: fake time never waits on real time. This used to be checked
+    # by requiring the whole run to finish in < 100 ms of wall clock, a
+    # proxy for the intent that depends on host speed; it failed on
+    # windows-x64 when the suite ran as monitored `repro test` actions. See
+    # metacraft-pm
+    # issues/2026-12-07-nim-everywhere-test-fake-time-wall-clock-budget-fails-under-repro-test-on-windows-x64.md
+    # The intent is now asserted directly, in two parts:
+    #
+    #  1. Every sleep is owned by the fake clock and none by the real one:
+    #     all 100 sit in the fake queue, none has completed before the fake
+    #     clock moves, and the backend's event loop holds no real timer
+    #     before, during or after the drain. A real timer is the only thing
+    #     the drain's zero-timeout poll could wait for, so this catches a
+    #     `sleepFor` that leaks onto the backend even when 100 *concurrent*
+    #     real 30 ms sleeps would finish in ~30 ms, which no wall-clock
+    #     budget a slow host can meet would detect.
+    #  2. Nothing on the path waits per operation: real 30 ms waits taken
+    #     one after another would cost 100 x 30 ms = 3 s, so a 1 s bound
+    #     rejects any per-operation real wait of 10 ms or more while
+    #     leaving a slow, monitored CI host ten times the headroom the old
+    #     100 ms budget did.
     let ctx = newFakeAsyncContext()
     ctx.install()
     defer: ctx.uninstall()
+    let realTimersBefore = realTimerCount()
     let started = epochTime()
     var completedCount = 0
     for i in 0 ..< 100:
@@ -87,9 +129,15 @@ suite "FakeAsyncContext":
       fut.onComplete(
         proc() = completedCount += 1,
         proc(m: string) = discard)
+    check ctx.scheduled.len == 100
+    check realTimerCount() == realTimersBefore
+    check completedCount == 0
     ctx.advance(30)
     ctx.runPending()
+    check realTimerCount() == realTimersBefore
     drainPlatformCallbacks()
     let elapsed = epochTime() - started
     check completedCount == 100
-    check elapsed < 0.100  # < 100 ms for 100 simulated 30 ms ops
+    check ctx.scheduled.len == 0
+    check realTimerCount() == realTimersBefore
+    check elapsed < 1.0  # 1 s, a third of the 3 s 100 serial real waits take
