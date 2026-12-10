@@ -381,6 +381,23 @@ suite "NE-Time-M0: expanded time facade":
     check count == 2
     cancelTimer(h)
 
+  test "scheduleEvery fires catch-up ticks at their own times within one advance":
+    # One `advance` across several periods fires every due callback in
+    # timeline order: the 20 ms tick comes before a one-shot due at 25 ms,
+    # not after it at the end of the window (30 ms).
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    var order: seq[string] = @[]
+    var ticks = 0
+    let h = scheduleEvery(10, proc() =
+      inc ticks
+      order.add "every@" & $(ticks * 10))
+    discard scheduleAt(25, proc() = order.add "at25")
+    ctx.advance(30)
+    check order == @["every@10", "every@20", "at25", "every@30"]
+    cancelTimer(h)
+
   when asyncBackend in ["", "asyncdispatch", "chronos"]:
     test "cancelTimer stops a real-time one-shot (no fake context installed)":
       # Ordering only, no duration bound: the cancelled timer is due before
