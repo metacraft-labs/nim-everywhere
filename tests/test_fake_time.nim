@@ -83,6 +83,41 @@ suite "FakeAsyncContext":
     ctx.advance(10)
     check order == @[1, 2]
 
+  test "advance fires each callback at its own tick, then ends at the horizon":
+    # Inside a callback due at T the simulated time is T, even when the
+    # `advance` that fires it goes past T, and a callback it schedules is
+    # due relative to T. After the drain the clock is at the horizon.
+    let ctx = newFakeAsyncContext()
+    var seen: seq[(string, int64)] = @[]
+    ctx.schedule(20, proc() =
+      seen.add ("a", ctx.now)
+      ctx.schedule(5, proc() = seen.add ("a+5", ctx.now)))
+    ctx.schedule(40, proc() = seen.add ("b", ctx.now))
+    ctx.advance(100)
+    check seen == @[("a", 20'i64), ("a+5", 25'i64), ("b", 40'i64)]
+    check ctx.now == 100
+
+  test "runPending fires at the current time and does not move the clock":
+    let ctx = newFakeAsyncContext()
+    var seen: seq[int64] = @[]
+    ctx.advance(30)
+    ctx.schedule(0, proc() = seen.add ctx.now)
+    ctx.runPending()
+    check seen == @[30'i64]
+    check ctx.now == 30
+
+  test "a callback that raises leaves advance at the horizon, the rest queued":
+    let ctx = newFakeAsyncContext()
+    var seen: seq[int64] = @[]
+    ctx.schedule(10, proc() = raise newException(IOError, "callback failed"))
+    ctx.schedule(20, proc() = seen.add ctx.now)
+    expect IOError:
+      ctx.advance(50)
+    check ctx.now == 50
+    check seen.len == 0
+    ctx.runPending()
+    check seen == @[50'i64]
+
   test "uninstall restores prior context (supports nesting)":
     let outer = newFakeAsyncContext()
     let inner = newFakeAsyncContext()

@@ -488,12 +488,11 @@ proc scheduleEvery*(intervalMs: int; cb: proc()): TimerHandle =
   var arm: proc()
   if fake != nil:
     # Track the absolute fake-time tick of the next firing so each
-    # re-arm schedules relative to the *target* tick, not relative to
-    # the current `nowMs` (which has already advanced past prior
-    # firings inside the same `advance(...)` window). Without this, a
-    # 10 ms periodic timer scheduled at t=0 and advanced through t=100
-    # would only fire once (at t=10) before the next re-arm queues a
-    # callback at t=110, well past the advance horizon.
+    # re-arm schedules relative to the *target* tick. While `advance`
+    # fires a callback, `nowMs` is that callback's own tick, so the
+    # delta below is normally `intervalMs`; the absolute target keeps
+    # the cadence when a firing runs later than its tick (a drain that
+    # resumes at the horizon after a callback raised).
     let nextFiresAt = new(int64)
     nextFiresAt[] = fake.nowMs + intervalMs.int64
     let ctx = fake

@@ -7,6 +7,14 @@
 ## drive simulated time forward with `advance(ms)` + `runPending()` and
 ## observe the resulting future / signal updates synchronously.
 ##
+## Time inside a callback: `advance(ms)` fires the callbacks due up to its
+## horizon (the old `nowMs` plus `ms`) one at a time, in due order, and sets
+## `nowMs` to each callback's own tick before running it. So a callback due
+## at T reads T, even when the `advance` that fires it goes past T, and a
+## callback it schedules `afterMs` later is due at T + `afterMs`, which the
+## same `advance` fires if it is within the horizon. The clock never moves
+## backwards, and it is at the horizon when `advance` returns.
+##
 ## Cascade-handling convention: a fired callback may schedule another
 ## callback at the current `nowMs`. The drain loop re-checks the queue
 ## after every callback, so cascaded same-time callbacks fire within the
@@ -136,33 +144,47 @@ proc cmpEntries(a, b: ScheduledEntry): int =
   elif a.sequence > b.sequence: 1
   else: 0
 
-proc drainAtOrBeforeNow(ctx: FakeAsyncContext) =
-  ## Fire all callbacks whose `firesAtMs <= ctx.nowMs`, in stable order.
-  ## Newly-scheduled callbacks (added while a callback runs) are picked
-  ## up on the next iteration of the outer loop if they qualify. The
-  ## microtask queue runs before the first timer and after each one.
-  ctx.runMicrotasks()
-  while true:
-    if ctx.scheduled.len == 0:
-      break
-    ctx.scheduled.sort(cmpEntries)
-    if ctx.scheduled[0].firesAtMs > ctx.nowMs:
-      break
-    let entry = ctx.scheduled[0]
-    ctx.scheduled.delete(0)
-    entry.callback()
+proc drainUpTo(ctx: FakeAsyncContext; horizonMs: int64) =
+  ## Fire all callbacks whose `firesAtMs <= horizonMs`, in stable order,
+  ## then leave the clock at `horizonMs`. Before each callback the clock is
+  ## set to that callback's tick (never moved backwards), so the callback
+  ## and the microtasks it queues read the time it was due at, and a
+  ## callback it schedules is due relative to that tick. Newly-scheduled
+  ## callbacks (added while a callback runs) are picked up on the next
+  ## iteration of the loop if they fall within the horizon. The microtask
+  ## queue runs before the first timer and after each one. If a callback or
+  ## microtask raises, the clock still ends at `horizonMs`; the callbacks
+  ## not yet fired stay queued for the next drain.
+  try:
     ctx.runMicrotasks()
+    while true:
+      if ctx.scheduled.len == 0:
+        break
+      ctx.scheduled.sort(cmpEntries)
+      if ctx.scheduled[0].firesAtMs > horizonMs:
+        break
+      let entry = ctx.scheduled[0]
+      ctx.scheduled.delete(0)
+      if entry.firesAtMs > ctx.nowMs:
+        ctx.nowMs = entry.firesAtMs
+      entry.callback()
+      ctx.runMicrotasks()
+  finally:
+    if horizonMs > ctx.nowMs:
+      ctx.nowMs = horizonMs
 
 proc advance*(ctx: FakeAsyncContext; ms: int) =
   ## Advance simulated time by `ms` milliseconds and fire every callback
-  ## scheduled at or before the new `nowMs`, in stable order. Microtasks
-  ## already queued run first, at the time they were queued at.
+  ## scheduled at or before the new time, in stable order, each with the
+  ## clock at its own tick (see the module documentation). Microtasks
+  ## already queued run first, at the time they were queued at. When
+  ## `advance` returns, `nowMs` is the old `nowMs` plus `ms`.
   ctx.runMicrotasks()
-  ctx.nowMs += ms.int64
-  ctx.drainAtOrBeforeNow()
+  ctx.drainUpTo(ctx.nowMs + ms.int64)
 
 proc runPending*(ctx: FakeAsyncContext) =
   ## Fire any callbacks at-or-before the current `nowMs`. This is the
   ## drain step that picks up cascaded callbacks scheduled inside a
-  ## previously-fired callback at the same simulated time.
-  ctx.drainAtOrBeforeNow()
+  ## previously-fired callback at the same simulated time. The clock does
+  ## not move.
+  ctx.drainUpTo(ctx.nowMs)

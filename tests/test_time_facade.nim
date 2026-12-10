@@ -177,6 +177,55 @@ suite "NE-Time-M0: expanded time facade":
     cancelTimer(h)
     check fired == 1
 
+  test "scheduleAt — inside an advance past its tick, the callback runs at that tick":
+    # A callback due at T, fired by an `advance` whose horizon is past T,
+    # reads T from `monotonicNowMs`, and a timer it arms is due `afterMs`
+    # after T (its call site), not after the horizon. A microtask it queues
+    # runs in the same turn, so at T as well. Once `advance` returns, the
+    # clock is at the horizon.
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    var outerAt = -1'i64
+    var microtaskAt = -1'i64
+    var innerAt = -1'i64
+    discard scheduleAt(30, proc() =
+      outerAt = monotonicNowMs()
+      discard scheduleMicrotask(proc() = microtaskAt = monotonicNowMs())
+      discard scheduleAt(15, proc() = innerAt = monotonicNowMs()))
+
+    ctx.advance(50)
+    check outerAt == 30
+    check microtaskAt == 30
+    check innerAt == 45
+    check ctx.now == 50
+    check monotonicNowMs() == 50
+
+  test "scheduleAt — a chain of one-shot timers keeps its cadence across one advance":
+    # Each firing re-arms the next one `periodMs` after its own tick, so one
+    # `advance` that spans several periods fires every link, each at its
+    # tick, and leaves the next link one period after the last.
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let seen = new(seq[int64])
+    const periodMs = 10
+    var link: proc()
+    link = proc() =
+      seen[].add monotonicNowMs()
+      discard scheduleAt(periodMs, link)
+    discard scheduleAt(periodMs, link)
+
+    ctx.advance(100)
+    check seen[] == @[10'i64, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+    check ctx.now == 100
+
+    ctx.advance(9)
+    check seen[].len == 10
+    ctx.advance(1)
+    check seen[].len == 11
+    check seen[^1] == 110
+
   test "scheduleEvery — fires N times during a fake-time advance":
     let ctx = newFakeAsyncContext()
     ctx.install()
