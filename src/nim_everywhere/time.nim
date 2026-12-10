@@ -500,12 +500,7 @@ proc scheduleEvery*(intervalMs: int; cb: proc()): TimerHandle =
     arm = proc() =
       if handle.cancelled:
         return
-      # Not clamped at 0: a tick that fires after its successor's time
-      # (`nowMs` already past it) re-arms with a negative delay, so the
-      # successor is still queued at its own time and the drain fires it
-      # in timeline order. Clamped, it would be queued at `nowMs`, behind
-      # every callback due between its own time and `nowMs`.
-      let delta = (nextFiresAt[] - ctx.nowMs).int
+      let delta = max(0, (nextFiresAt[] - ctx.nowMs).int)
       ctx.schedule(delta, proc() =
         if handle.cancelled:
           return
