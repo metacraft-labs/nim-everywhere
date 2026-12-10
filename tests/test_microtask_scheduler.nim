@@ -246,6 +246,18 @@ when defined(js):
           echo "[FAILED] real JS queue order: ", log[], " expected ", expected
           setExitFailure(), 50)
 
+    test "a cancelled timer does not fire (checked after the loop runs)":
+      let log = new(seq[string])
+      let cancelled = scheduleAt(0, log.pushTo("cancelled"))
+      discard scheduleAt(0, log.pushTo("kept"))
+      cancelTimer(cancelled)
+      jsSetTimeout(proc() =
+        if log[] == @["kept"]:
+          echo "[OK] real JS timers: a cancelled timer does not fire"
+        else:
+          echo "[FAILED] real JS timers: ", log[], " expected @[\"kept\"]"
+          setExitFailure(), 50)
+
 elif asyncBackend in ["", "asyncdispatch", "nginx", "chronos"]:
   proc pumpUntil(done: proc(): bool) =
     ## Runs the dispatcher until `done()` holds (bounded).
