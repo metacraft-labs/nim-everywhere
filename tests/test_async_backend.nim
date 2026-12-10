@@ -62,3 +62,52 @@ suite "nim-everywhere async backend (matrix)":
       check elapsed < 0.500   # tolerant upper bound
     else:
       check true  # backend has no real sleep path; covered by fake-time tests
+
+  test "a failed void future reports its error through onComplete":
+    let fut = newFuture[void]("failing void future")
+    var done = false
+    var err = ""
+    fut.onComplete(
+      proc() = done = true,
+      proc(m: string) = err = m)
+    fut.fail(newException(CatchableError, "void boom"))
+    drainPlatformCallbacks()
+    check not done
+    check err == "void boom"
+
+when asyncBackend == "none":
+  suite "sync-stub futures (-d:asyncBackend=none)":
+    test "read refuses a pending future and re-raises a failure":
+      let pending = newFuture[int]()
+      check not pending.finished
+      expect ValueError:
+        discard pending.read
+      let pendingVoid = newFuture[void]()
+      expect ValueError:
+        pendingVoid.read
+
+      let failed = newFuture[int]()
+      failed.fail(newException(IOError, "int failed"))
+      check failed.finished
+      check failed.failed
+      expect IOError:
+        discard failed.read
+
+      let failedVoid = newFuture[void]()
+      failedVoid.fail(newException(IOError, "void failed"))
+      check failedVoid.finished
+      expect IOError:
+        failedVoid.read
+
+    test "a callback runs once, on settling or at once when already settled":
+      let runs = new(int)
+      let fut = newFuture[int]()
+      fut.addCallback(proc() {.gcsafe.} =
+        {.cast(gcsafe).}: inc runs[])
+      check runs[] == 0
+      fut.complete(1)
+      check runs[] == 1
+      fut.addCallback(proc() {.gcsafe.} =
+        {.cast(gcsafe).}: inc runs[])
+      check runs[] == 2
+      check fut.read == 1
