@@ -273,8 +273,8 @@ try {
         )
       }
       # 59bfc5b7 (v0.2.38): carried forward from reviewed rev 7925def1
-      # (checked by the rq-daemon agent, an automated agent review,
-      # 2026-12-18). windows/ensure-nim.ps1, raise-nim-stack.ps1,
+      # (checked by an automated review, 2026-12-18).
+      # windows/ensure-nim.ps1, raise-nim-stack.ps1,
       # toolchain-utils.ps1, toolchain-versions.env and the three nim.nim
       # recipes have the same git blobs at both commits, so the Nim the
       # engine provisions (version, archive, nim.exe) is the same.
@@ -287,8 +287,8 @@ try {
         )
       }
       # b2b722ef (v0.2.38): carried forward from reviewed rev 59bfc5b7
-      # (checked by the rq-daemon agent, an automated agent review,
-      # 2026-12-18; the recipe change below awaits the owner's review on
+      # (checked by an automated review, 2026-12-18; the recipe change
+      # below awaits the owner's review on
       # the pull request that adds this entry). windows/ensure-nim.ps1,
       # raise-nim-stack.ps1, toolchain-utils.ps1 and toolchain-versions.env
       # have the same git blobs at both commits and nothing under windows/
