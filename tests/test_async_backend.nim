@@ -111,3 +111,45 @@ when asyncBackend == "none":
         {.cast(gcsafe).}: inc runs[])
       check runs[] == 2
       check fut.read == 1
+
+when not defined(js) and asyncBackend in ["", "asyncdispatch", "nginx"]:
+  # `drainPlatformCallbacks` on these arms is `poll(0)`. `poll` raises
+  # ValueError when the dispatcher is idle ("No handles or timers
+  # registered in dispatcher.") AND it runs queued callbacks, so that
+  # same exception type is also what application code raises. These
+  # cases pin the contract: a callback's ValueError and IOError both
+  # reach the caller, and an idle drain still does not raise.
+  suite "drainPlatformCallbacks propagates callback exceptions":
+    test "a callback's ValueError reaches the caller":
+      let fut = newFuture[int]("callback raises ValueError")
+      fut.onComplete(
+        proc(v: int) = raise newException(ValueError, "x"),
+        proc(m: string) = discard)
+      fut.complete(1)
+      # The callback is queued, not run: the drain below is what runs it.
+      check hasPendingOperations()
+      var message = ""
+      try:
+        drainPlatformCallbacks()
+      except ValueError as err:
+        message = err.msg
+      check message == "x"
+
+    test "a callback's IOError still reaches the caller":
+      let fut = newFuture[int]("callback raises IOError")
+      fut.onComplete(
+        proc(v: int) = raise newException(IOError, "io"),
+        proc(m: string) = discard)
+      fut.complete(1)
+      var message = ""
+      try:
+        drainPlatformCallbacks()
+      except IOError as err:
+        message = err.msg
+      check message == "io"
+
+    test "draining an idle dispatcher does not raise":
+      # Without this the case is vacuous: a drain with work queued would
+      # never reach the dispatcher's idle ValueError.
+      check not hasPendingOperations()
+      drainPlatformCallbacks()
