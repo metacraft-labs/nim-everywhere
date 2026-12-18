@@ -145,9 +145,11 @@ else:
       #     has. The same shape is already documented for chronos a few
       #     lines down; this is it on the other backend.
       #   * `runOnce` RAISES `ValueError` when the dispatcher is completely
-      #     empty, which the native branch swallows. A pump whose empty case
-      #     is an exception the caller discards is a pump that cannot tell
-      #     "nothing to do" from "the dispatcher is gone".
+      #     empty. The native branch does not call `poll` in that case
+      #     (`hasPendingOperations()` is false): an idle drain is not an
+      #     exception, and a ValueError raised by a callback is not
+      #     discarded along with the dispatcher's idle error. This arm
+      #     never enters `runOnce`, so it has no such exception either.
       #
       # Measured rather than assumed, on emscripten 4.0.12 under node: the
       # native branch DOES work on this target — emscripten emulates epoll —
@@ -304,10 +306,15 @@ proc drainPlatformCallbacks*() =
         # see `drainWasmDispatcher` above for what replaces it and why.
         drainWasmDispatcher()
       else:
-        try:
+        # `poll(0)` drains the dispatcher, and it also raises ValueError
+        # when nothing is registered ("No handles or timers registered
+        # in dispatcher."). That is exactly `not hasPendingOperations()`.
+        # `poll` runs queued callbacks before it returns, so a blanket
+        # `except ValueError` would also drop a ValueError raised by
+        # application code. Skip the poll when the dispatcher is idle;
+        # every exception a callback raises then reaches the caller.
+        if hasPendingOperations():
           poll(0)
-        except ValueError:
-          discard
     elif asyncBackend == "chronos":
       # chronos's `poll()` blocks on `selectInto` when its callback
       # queue holds only the sentinel and no timers / idlers are
