@@ -68,6 +68,51 @@ suite "platform backend hook":
     fake.runPending()
     check fired == 1
 
+  test "the fake context also wins for sleepFor and scheduleAt over a hook timer":
+    var hookTimers = 0
+    installBackendHook(PlatformBackendHook(
+      schedule: proc(ms: int; cb: proc()): proc() =
+        inc hookTimers
+        result = proc() = discard))
+    let fake = newFakeAsyncContext()
+    fake.install()
+    defer:
+      fake.uninstall()
+      installBackendHook(nil)
+    var fired = 0
+    discard scheduleAt(3, proc() = inc fired)
+    discard sleepFor(3)
+    check hookTimers == 0
+    check fake.scheduled.len == 2
+    fake.advance(3)
+    check fired == 1
+    check fake.scheduled.len == 0
+  test "a hook without clock or timer entries leaves them to the platform":
+    var fetches = 0
+    installBackendHook(PlatformBackendHook(
+      fetch: proc(req: HttpRequest): PlatformFuture[HttpResponse] =
+        inc fetches
+        newCompletedFuture(response(204, ""))))
+    defer: installBackendHook(nil)
+    check monotonicNowMs() >= 0
+    discard sleepFor(1)
+    discard fetchHttp(HttpRequest(url: "/only-fetch"))
+    check fetches == 1
+  test "cancelling a hooked timer twice cancels it in the hook once":
+    var cancels = 0
+    installBackendHook(PlatformBackendHook(
+      schedule: proc(ms: int; cb: proc()): proc() =
+        result = proc() = inc cancels))
+    defer: installBackendHook(nil)
+    let once = scheduleAt(5, proc() = discard)
+    cancelTimer(once)
+    cancelTimer(once)
+    check cancels == 1
+    let every = scheduleEvery(5, proc() = discard)
+    cancelTimer(every)
+    cancelTimer(every)
+    check cancels == 2
+
 when defined(js):
   proc realFetch() {.async.} =
     # A data URL exercises the real Fetch API without an external service.

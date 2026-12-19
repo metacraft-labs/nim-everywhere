@@ -17,7 +17,7 @@
 ## Run via the Justfile matrix: `test-time-facade-{default,
 ## asyncdispatch,chronos,none}` and `test-time-matrix`.
 
-import std/[options, unittest]
+import std/[monotimes, options, unittest]
 import nim_everywhere
 
 when asyncBackend in ["", "asyncdispatch", "chronos"]:
@@ -263,3 +263,135 @@ suite "NE-Time-M0: expanded time facade":
       check elapsed < 0.500    # tolerant upper bound
     else:
       check true   # no event loop on `asyncBackend=none`; covered by fake-time tests
+
+  test "monotonicNowMs reads the real monotonic clock in milliseconds":
+    # Bracket the facade's reading between two direct `getMonoTime` reads
+    # converted to milliseconds: no wall-clock tolerance is involved.
+    let before = getMonoTime().ticks div 1_000_000
+    let now = monotonicNowMs()
+    let after = getMonoTime().ticks div 1_000_000
+    check now >= before
+    check now <= after
+
+  test "sleepFor under fake time completes once its delay has elapsed":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    ctx.advance(10)
+    var completed = false
+    sleepFor(50).onComplete(
+      proc() = completed = true,
+      proc(m: string) = discard)
+    ctx.advance(49)
+    ctx.flushFake()
+    check not completed
+    ctx.advance(1)
+    ctx.flushFake()
+    check completed
+
+  test "withTimeout — the deadline passing after the inner resolved changes nothing":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let inner = newFuture[int]("inner-first")
+    let wrapper = withTimeout(inner, 50)
+    var got: Option[int]
+    var resolveCount = 0
+    var errSeen = ""
+    wrapper.onComplete(
+      proc(v: Option[int]) =
+        got = v
+        resolveCount = resolveCount + 1
+      ,
+      proc(m: string) = errSeen = m)
+
+    ctx.schedule(10, proc() = inner.complete(7))
+    ctx.advance(10)
+    ctx.flushFake()
+    check got == some(7)
+    check resolveCount == 1
+
+    # Cross the deadline: the wrapper keeps its value.
+    ctx.advance(100)
+    ctx.flushFake()
+    check got == some(7)
+    check resolveCount == 1
+    check errSeen == ""
+    check wrapper.finished
+    check wrapper.read == some(7)
+
+  test "withTimeout — the deadline passing after the inner failed changes nothing":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    let inner = newFuture[int]("inner-fails-first")
+    let wrapper = withTimeout(inner, 50)
+    var got: Option[int]
+    var errCount = 0
+    var errSeen = ""
+    wrapper.onComplete(
+      proc(v: Option[int]) = got = v,
+      proc(m: string) =
+        errSeen = m
+        errCount = errCount + 1)
+
+    ctx.schedule(10, proc() =
+      inner.fail(newException(CatchableError, "inner failed early")))
+    ctx.advance(10)
+    ctx.flushFake()
+    check errSeen == "inner failed early"
+    check errCount == 1
+
+    ctx.advance(100)
+    ctx.flushFake()
+    check errSeen == "inner failed early"
+    check errCount == 1
+    check got.isNone
+    check wrapper.failed
+
+  test "scheduleEvery rejects a non-positive interval":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    var fired = 0
+    expect ValueError:
+      discard scheduleEvery(0, proc() = inc fired)
+    expect ValueError:
+      discard scheduleEvery(-5, proc() = inc fired)
+    # Nothing was armed. (Not driven further: a zero-period timer that had
+    # been armed would re-fire forever inside one drain.)
+    check ctx.scheduled.len == 0
+    check fired == 0
+
+  test "scheduleEvery counts its period from the time it is armed":
+    let ctx = newFakeAsyncContext()
+    ctx.install()
+    defer: ctx.uninstall()
+    ctx.advance(5)
+    var count = 0
+    let h = scheduleEvery(10, proc() = inc count)
+    ctx.advance(9)
+    ctx.flushFake()
+    check count == 0
+    ctx.advance(1)
+    ctx.flushFake()
+    check count == 1
+    ctx.advance(10)
+    ctx.flushFake()
+    check count == 2
+    cancelTimer(h)
+
+  when asyncBackend in ["", "asyncdispatch", "chronos"]:
+    test "cancelTimer stops a real-time one-shot (no fake context installed)":
+      # Ordering only, no duration bound: the cancelled timer is due before
+      # the marker, so had it fired it would have fired first.
+      var cancelledFired = false
+      var markerFired = false
+      let h = scheduleAt(0, proc() = cancelledFired = true)
+      discard scheduleAt(5, proc() = markerFired = true)
+      cancelTimer(h)
+      let started = epochTime()
+      while not markerFired and (epochTime() - started) < 5.0:
+        drainPlatformCallbacks()
+      check markerFired
+      check not cancelledFired

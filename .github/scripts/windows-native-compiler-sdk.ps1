@@ -109,6 +109,69 @@ $reviewedToolchainSources = @{
     'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
     'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
   }
+  # f4029128 (v0.2.38): carried forward from reviewed rev d525c28b,
+  # byte-identical (verified by the ct-review agent, 2026-12-07). The three
+  # files have the same git blobs at both commits (48a3c7f1, fd8d61fe,
+  # d069e901) and nothing under windows/ changes in d525c28b..f4029128.
+  'f4029128638e6016995b8da1f9ec25810c4eaf15' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
+  # 630863ad (v0.2.38): carried forward from reviewed rev f4029128,
+  # byte-identical (verified by the ct-review agent, 2026-12-09). The three
+  # files have the same git blobs at both commits (48a3c7f1, fd8d61fe,
+  # d069e901) and nothing under windows/ changes in f4029128..630863ad.
+  '630863ad0a64d8e3a0f750f19adcf1332c5c3c3f' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
+  # 988974bf (v0.2.38): carried forward from reviewed rev 630863ad,
+  # byte-identical (verified by the ct-review agent, 2026-12-09). The three
+  # files have the same git blobs at both commits (48a3c7f1, fd8d61fe,
+  # d069e901) and nothing under windows/ changes in 630863ad..988974bf.
+  '988974bf740dde6612312a72fcc62b3e6a97b764' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
+  # 2075be95 (v0.2.38): carried forward from reviewed rev 988974bf,
+  # byte-identical (verified by the ct-review agent, 2026-12-10). The three
+  # files have the same git blobs at both commits (48a3c7f1, fd8d61fe,
+  # d069e901) and nothing under windows/ changes in 988974bf..2075be95.
+  '2075be954a7872f4a9edea8f3e150e6837586170' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
+  # 7925def1 (v0.2.38): carried forward from reviewed rev 2075be95,
+  # byte-identical (verified by the ct-review agent, 2026-12-11). The three
+  # files have the same git blobs at both commits (48a3c7f1, fd8d61fe,
+  # d069e901) and nothing under windows/ changes in 2075be95..7925def1.
+  '7925def1228c7e617739424128fcfb6afc125a5f' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
+  # 59bfc5b7 (v0.2.38): carried forward from reviewed rev 7925def1,
+  # byte-identical (verified by an automated review, 2026-12-18). The three
+  # files have the same git blobs at both commits (48a3c7f1, fd8d61fe,
+  # d069e901) and nothing under windows/ changes in 7925def1..59bfc5b7.
+  '59bfc5b74efd5fcc373a90f371a210c67c36664f' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
+  # b2b722ef (v0.2.38): carried forward from reviewed rev 59bfc5b7,
+  # byte-identical (verified by an automated review, 2026-12-18). The three
+  # files have the same git blobs at both commits (48a3c7f1, fd8d61fe,
+  # d069e901) and nothing under windows/ changes in 59bfc5b7..b2b722ef.
+  'b2b722ef02fbdb65daa045a0eaea39d749b0ffea' = [ordered]@{
+    'toolchain-utils.ps1' = 'ce7d25f4f564afbfd8a111167e2ca39596792805fd5ee3ca6bd91b3de6bd6e76'
+    'ensure-gcc.ps1' = '844f3d6ad5d7d8156159ea9bef021f60c142b45e6900bb114c07e31ec4b42005'
+    'toolchain-versions.env' = '2c34f01b54638f386c12a041f0cd50dc49222cc0cb1019492e34a6a7e778aa79'
+  }
 }
 if ($env:REPRO_ORIGIN -ne 'pin') {
   throw "The native SDK sources follow the fleet Reprobuild pin; setup-dev-env reported origin '$($env:REPRO_ORIGIN)'."

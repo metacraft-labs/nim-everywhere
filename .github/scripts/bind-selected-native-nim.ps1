@@ -205,6 +205,107 @@ try {
           @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
         )
       }
+      # f4029128 (v0.2.38): carried forward from reviewed rev d525c28b
+      # (reviewed by the ct-review agent, 2026-12-07). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1 and toolchain-versions.env
+      # are unchanged in d525c28b..f4029128, and so are two of the three
+      # nim.nim recipes. The third, repro_dsl_stdlib packages/nim.nim
+      # (3d63c082 -> 819ba04a, 3656759f1), differs in comments only, so the
+      # Nim the engine provisions (version, archive, nim.exe) is the same.
+      'f4029128638e6016995b8da1f9ec25810c4eaf15' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # 630863ad (v0.2.38): carried forward from reviewed rev f4029128
+      # (reviewed by the ct-review agent, 2026-12-09). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1, toolchain-versions.env and
+      # the three nim.nim recipes are unchanged in f4029128..630863ad, so the
+      # Nim the engine provisions (version, archive, nim.exe) is the same.
+      '630863ad0a64d8e3a0f750f19adcf1332c5c3c3f' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # 988974bf (v0.2.38): carried forward from reviewed rev 630863ad
+      # (reviewed by the ct-review agent, 2026-12-09). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1, toolchain-versions.env and
+      # the three nim.nim recipes are unchanged in 630863ad..988974bf, so the
+      # Nim the engine provisions (version, archive, nim.exe) is the same.
+      '988974bf740dde6612312a72fcc62b3e6a97b764' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # 2075be95 (v0.2.38): carried forward from reviewed rev 988974bf
+      # (reviewed by the ct-review agent, 2026-12-10). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1, toolchain-versions.env and
+      # the three nim.nim recipes are unchanged in 988974bf..2075be95, so the
+      # Nim the engine provisions (version, archive, nim.exe) is the same.
+      '2075be954a7872f4a9edea8f3e150e6837586170' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # 7925def1 (v0.2.38): carried forward from reviewed rev 2075be95
+      # (reviewed by the ct-review agent, 2026-12-11). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1, toolchain-versions.env and
+      # the three nim.nim recipes are unchanged in 2075be95..7925def1, so the
+      # Nim the engine provisions (version, archive, nim.exe) is the same.
+      '7925def1228c7e617739424128fcfb6afc125a5f' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # 59bfc5b7 (v0.2.38): carried forward from reviewed rev 7925def1
+      # (checked by an automated review, 2026-12-18).
+      # windows/ensure-nim.ps1, raise-nim-stack.ps1,
+      # toolchain-utils.ps1, toolchain-versions.env and the three nim.nim
+      # recipes have the same git blobs at both commits, so the Nim the
+      # engine provisions (version, archive, nim.exe) is the same.
+      '59bfc5b74efd5fcc373a90f371a210c67c36664f' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
+      # b2b722ef (v0.2.38): carried forward from reviewed rev 59bfc5b7
+      # (checked by an automated review, 2026-12-18; the recipe change
+      # below awaits the owner's review on
+      # the pull request that adds this entry). windows/ensure-nim.ps1,
+      # raise-nim-stack.ps1, toolchain-utils.ps1 and toolchain-versions.env
+      # have the same git blobs at both commits and nothing under windows/
+      # changes. Two of the three nim.nim recipes are unchanged. The stdlib
+      # recipe (repro_dsl_stdlib/packages/nim.nim) changes in 8bf5fbc3c, in
+      # its Nix (Linux) arm only: `nixPackage "nixpkgs#nim"` from snapshot
+      # eec3e392 becomes the stdlib expression nix/nim-2.2.10. Its Scoop arm,
+      # which provisions the Windows Nim this table binds, is unchanged, so
+      # the version, archive and nim.exe are the same.
+      'b2b722ef02fbdb65daa045a0eaea39d749b0ffea' = @{
+        version = '2.2.8'
+        archiveSha256 = '11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c'
+        identities = @(
+          @{ blake3 = 'blake3:8d42d677439c59b4c4ab37ac62b8f5a707aca621f9e15ada89b81321b28c166a'; sha256 = '6179EC4B30EE26F6352E55B915603554E2C86F1D38895698156EFB54A5438A84' },
+          @{ blake3 = 'blake3:36b62021a40c9e0101b7f8017478534a151cee6e4c7ce3af5b4fd18ad1946fa8'; sha256 = '1670A23F7292F271C667447C754BBE0EF04756776992672ED8E3DE40EF94B8D9' }
+        )
+      }
     }
     if ($env:REPRO_ORIGIN -ne 'pin') { throw "The reviewed native Nim follows the fleet Reprobuild pin; setup-dev-env reported origin '$($env:REPRO_ORIGIN)'." }
     $engine = "$env:REPRO_COMMIT"
