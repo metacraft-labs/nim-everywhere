@@ -164,6 +164,14 @@ jobs:
           REPRO_ORIGIN: ${{ steps.dev-env.outputs.repro-origin }}
         run: ./.github/scripts/windows-native-compiler-sdk.ps1
 
+      - name: Test the ARM SDK provider's stage runner
+        # Run-Stage of windows-native-arm-sdk.ps1, on its own: a stage must
+        # return its stdout as one string (the provider .Trim()s it) and a
+        # failing stage must throw. A temp dir only; no toolchain is fetched.
+        if: matrix.os == 'windows' && matrix.arch == 'arm64'
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File tests/test_windows_native_arm_sdk_run_stage.ps1
+
       - name: Provision genuine native Windows ARM compiler and frontend
         if: matrix.os == 'windows' && matrix.arch == 'arm64'
         shell: pwsh

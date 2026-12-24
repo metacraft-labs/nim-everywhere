@@ -174,7 +174,9 @@ function Run-Stage([string]$label,[string]$exe,[string[]]$arguments) {
     $row.birthUTC=$child.StartTime.ToUniversalTime().Ticks;Save-Stage
     $outCopy=$child.StandardOutput.BaseStream.CopyToAsync($out);$errCopy=$child.StandardError.BaseStream.CopyToAsync($err)
     $child.WaitForExit();$row.exit=$child.ExitCode;$row.terminal=$true;Save-Stage
-    $outCopy.GetAwaiter().GetResult();$errCopy.GetAwaiter().GetResult();$out.Flush($true);$err.Flush($true)
+    # GetResult() returns a VoidTaskResult on .NET; discard it so the stage's stdout below stays the function's only output
+    # (callers .Trim() and -match it as one string).
+    $null=$outCopy.GetAwaiter().GetResult();$null=$errCopy.GetAwaiter().GetResult();$out.Flush($true);$err.Flush($true)
     $out.Dispose();$out=$null;$err.Dispose();$err=$null
     $row.stdoutSHA=Hash-File $outPath;$row.stderrSHA=Hash-File $errPath;Save-Stage
     $row.imageAfterSHA=Hash-File $exe;Save-Stage

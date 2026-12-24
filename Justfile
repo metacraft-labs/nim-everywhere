@@ -249,3 +249,10 @@ test-ci-engine-lock:
 # it: nix shell nixpkgs#powershell.
 test-native-nim-binding:
     pwsh -NoProfile -NonInteractive -File tests/test_bind_selected_native_nim.ps1
+
+# Run-Stage of the Windows ARM64 SDK provider (.github/scripts/
+# windows-native-arm-sdk.ps1), on its own: a stage returns its stdout as one
+# string and a failing stage throws. Needs PowerShell 7 (`pwsh`) on PATH; on
+# Linux without it: nix shell nixpkgs#powershell.
+test-arm-sdk-run-stage:
+    pwsh -NoProfile -NonInteractive -File tests/test_windows_native_arm_sdk_run_stage.ps1
