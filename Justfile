@@ -50,6 +50,7 @@ test-js: test-browser-response test-browser-response-mutants test-http-projectio
     bash tools/nim-js-test-gate.sh --path:src tests/test_rs256.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_microtask_scheduler.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_on_complete_timing.nim
+    bash tools/nim-js-test-gate.sh --path:src tests/test_js_timer_cancel.nim
 
 # Async backend matrix — exercise async_compat + fake_time under each
 # supported native backend (default/unset, asyncdispatch, chronos, none).
@@ -188,7 +189,7 @@ lint-nix:
 format: format-nim format-nix
 
 format-nim:
-    nimpretty src/nim_everywhere.nim src/nim_everywhere/*.nim tests/test_async_backend.nim tests/test_async_http.nim tests/test_fake_time.nim tests/test_platform_smoke.nim tests/test_time_facade.nim tests/test_microtask_scheduler.nim tests/test_on_complete_timing.nim
+    nimpretty src/nim_everywhere.nim src/nim_everywhere/*.nim tests/test_async_backend.nim tests/test_async_http.nim tests/test_fake_time.nim tests/test_platform_smoke.nim tests/test_time_facade.nim tests/test_microtask_scheduler.nim tests/test_on_complete_timing.nim tests/test_js_timer_cancel.nim
 
 format-nix:
     nixfmt flake.nix

@@ -272,7 +272,10 @@ when defined(js):
   # The browser's own primitives, called directly: a page that schedules a
   # timer or a microtask links neither a Promise nor std/asyncjs's callback
   # machinery (see "Size" in the documentation of `scheduleAtRaw`).
-  proc jsSetTimeout(cb: proc(); ms: int) {.importjs: "setTimeout(#, #)".}
+  type JsTimerId = ref object of JsRoot
+    ## What `setTimeout` returns: a number in browsers, an object in Node.
+  proc jsSetTimeout(cb: proc(); ms: int): JsTimerId {.importjs: "setTimeout(#, #)".}
+  proc jsClearTimeout(id: JsTimerId) {.importjs: "clearTimeout(#)".}
   proc jsQueueMicrotask(cb: proc()) {.importjs: "queueMicrotask(#)".}
 
 proc scheduleAtRaw*(access: RawBackendAccess; afterMs: int; cb: proc()): TimerHandle {.tags: [RawNondet].} =
@@ -281,7 +284,8 @@ proc scheduleAtRaw*(access: RawBackendAccess; afterMs: int; cb: proc()): TimerHa
   ## tick. Under real time, fires from the backend's own timer.
   ##
   ## Returns a `TimerHandle` callers can pass to `cancelTimer` to
-  ## prevent the firing.
+  ## prevent the firing. On JS that also clears the timer in the browser;
+  ## a native backend's sleep runs to its end and then does nothing.
   ##
   ## Under fake time we schedule directly on the FakeAsyncContext so
   ## firing happens *within* the same `advance(...)` call rather than
@@ -301,7 +305,11 @@ proc scheduleAtRaw*(access: RawBackendAccess; afterMs: int; cb: proc()): TimerHa
       fake.schedule(afterMs, run)
     else:
       when defined(js):
-        jsSetTimeout(run, afterMs)
+        # Cancelling has to reach the browser. The `cancelled` flag alone
+        # keeps `cb` from running, but the timer, and everything `cb` holds,
+        # would stay alive until it is due.
+        let id = jsSetTimeout(run, afterMs)
+        handle.cancelBackend = proc() = jsClearTimeout(id)
       else:
         let slept = sleepForRaw(rawBackendAccess, afterMs)
         slept.onCompleteVoid(

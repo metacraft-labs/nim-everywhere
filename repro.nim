@@ -73,7 +73,8 @@
 ##     ``-d:nodejs``).
 ##   * JavaScript, run under node (``test-js``): ``test_backend_hook``,
 ##     ``test_platform_smoke``, ``test_async_http``, ``test_rs256``,
-##     ``test_microtask_scheduler``, ``test_on_complete_timing``. The recipe
+##     ``test_microtask_scheduler``, ``test_on_complete_timing``,
+##     ``test_js_timer_cancel``. The recipe
 ##     runs ``nim js -r`` through ``tools/nim-js-test-gate.sh``; here one edge
 ##     compiles with ``-d:nodejs`` (what ``-r`` implies) and the next runs
 ##     ``node`` through ``tools/js-test-gate.sh``, the same verdict rules
@@ -210,7 +211,8 @@ const
   jsNodeTestStems = [
     # test-js: run under node through the JS gate.
     "test_backend_hook", "test_platform_smoke", "test_async_http",
-    "test_rs256", "test_microtask_scheduler", "test_on_complete_timing"]
+    "test_rs256", "test_microtask_scheduler", "test_on_complete_timing",
+    "test_js_timer_cancel"]
 
 proc nativeLegs(): seq[NativeLeg] =
   for stem in defaultBackendStems:
