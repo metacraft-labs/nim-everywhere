@@ -83,6 +83,15 @@ jobs:
       # See the note on the lint step: without pipefail, `| tee` masks failure.
       - run: nix build .#default 2>&1 | tee nix-build.log
         shell: bash
+      # The Justfile's `test-dev-shell`: entered from another repository the
+      # dev shell writes nothing there, and entered from a linked worktree it
+      # repairs a legacy relative core.hooksPath. Both run `nix develop`
+      # themselves, so they are not edges of `repro test`.
+      - name: Dev shell entry tests
+        run: |
+          bash tests/test_dev_shell_writes_nothing_elsewhere.sh
+          bash tests/test_dev_shell_linked_worktree.sh
+        shell: bash
       - uses: actions/upload-artifact@v4
         if: always()
         with:
