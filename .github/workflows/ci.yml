@@ -23,6 +23,7 @@ jobs:
   # automatic token, and setup-nix drops binary caches a hosted runner cannot
   # reach.
   choose-linux-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
     with:
       preferred: ubuntu-24.04-arm
@@ -31,6 +32,7 @@ jobs:
   # No `just test` job: `just test` is `repro test`, which ci-reprobuild.yml
   # runs on every platform, so a job here would repeat the same suite.
   lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     needs: choose-linux-arm64
     # Fresh process-scoped credentials also cover already-installed Nix.
     env:
@@ -69,6 +71,7 @@ jobs:
           name: lint-log-${{ join(matrix.runner, '-') }}
           path: lint.log
   nix-build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     needs: choose-linux-arm64
     # Fresh process-scoped credentials also cover already-installed Nix.
     env:
