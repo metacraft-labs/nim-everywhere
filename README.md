@@ -21,6 +21,11 @@ It currently exposes:
   pluggable for host-specific HTTP clients
 - JSON parse/stringify helpers
 - immediate event-loop scheduling usable from native and JS tests
+- with `-d:ssl` on native targets, `nim_everywhere/tls_peer_name`: TLS
+  contexts and connections on which OpenSSL accepts a server's certificate
+  only if it names a given host, checked during the handshake
+  (`hostBoundContext`, `contextForUrl`, `bindPeerName`, `expectPeerName`).
+  It is not part of the `nim_everywhere` umbrella; import it directly
 
 ## Time facade
 

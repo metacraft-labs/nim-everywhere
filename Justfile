@@ -22,6 +22,8 @@ build-native:
     nim c --path:src tests/test_on_complete_timing.nim
     nim c --path:src tests/test_nimcache_is_worktree_local.nim
     nim c --path:src tests/test_rs256.nim
+    nim c -d:ssl --path:src tests/test_tls_peer_name.nim
+    nim c --path:src tests/test_tls_peer_name_without_ssl.nim
 
 build-js:
     nim js --path:src tests/test_platform_smoke.nim
@@ -42,6 +44,17 @@ test-native:
     # not exist is the one way a caller could silently disable a signature
     # check; the same suite has to stay green through the fallback.
     nim c -r -d:nimEverywhereCryptoLib=/nonexistent/libcrypto.so.3 --path:src --nimcache:.nimcache/rs256-override tests/test_rs256.nim
+    nim c -r -d:ssl --path:src tests/test_tls_peer_name.nim
+    nim c -r --path:src tests/test_tls_peer_name_without_ssl.nim
+    # `tls_peer_name` refuses, instead of skipping the name check, when OpenSSL
+    # lacks a function it needs: one build per function, each treating that
+    # one as missing.
+    nim c -r -d:ssl -d:tlsPeerNameDrop=X509_VERIFY_PARAM_set1_host --path:src --nimcache:.nimcache/tls-peer-name-drop-X509_VERIFY_PARAM_set1_host tests/test_tls_peer_name_missing_function.nim
+    nim c -r -d:ssl -d:tlsPeerNameDrop=X509_VERIFY_PARAM_set_hostflags --path:src --nimcache:.nimcache/tls-peer-name-drop-X509_VERIFY_PARAM_set_hostflags tests/test_tls_peer_name_missing_function.nim
+    nim c -r -d:ssl -d:tlsPeerNameDrop=X509_VERIFY_PARAM_set1_ip_asc --path:src --nimcache:.nimcache/tls-peer-name-drop-X509_VERIFY_PARAM_set1_ip_asc tests/test_tls_peer_name_missing_function.nim
+    nim c -r -d:ssl -d:tlsPeerNameDrop=CRYPTO_get_ex_new_index --path:src --nimcache:.nimcache/tls-peer-name-drop-CRYPTO_get_ex_new_index tests/test_tls_peer_name_missing_function.nim
+    nim c -r -d:ssl -d:tlsPeerNameDrop=SSL_CTX_get0_param --path:src --nimcache:.nimcache/tls-peer-name-drop-SSL_CTX_get0_param tests/test_tls_peer_name_missing_function.nim
+    nim c -r -d:ssl -d:tlsPeerNameDrop=SSL_get0_param --path:src --nimcache:.nimcache/tls-peer-name-drop-SSL_get0_param tests/test_tls_peer_name_missing_function.nim
 
 test-js: test-browser-response test-browser-response-mutants test-http-projection
     bash tools/nim-js-test-gate.sh --path:src tests/test_backend_hook.nim
@@ -51,6 +64,7 @@ test-js: test-browser-response test-browser-response-mutants test-http-projectio
     bash tools/nim-js-test-gate.sh --path:src tests/test_microtask_scheduler.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_on_complete_timing.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_js_timer_cancel.nim
+    bash tools/nim-js-test-gate.sh --path:src tests/test_tls_peer_name_without_ssl.nim
 
 # Async backend matrix — exercise async_compat + fake_time under each
 # supported native backend (default/unset, asyncdispatch, chronos, none).
@@ -182,14 +196,19 @@ lint-nim:
     nim check --path:src tests/test_time_facade.nim
     nim check --path:src tests/test_microtask_scheduler.nim
     nim check --path:src tests/test_on_complete_timing.nim
+    nim check -d:ssl --path:src tests/test_tls_peer_name.nim
+    nim check --path:src tests/test_tls_peer_name_without_ssl.nim
+    nim check -d:ssl -d:tlsPeerNameDrop=X509_VERIFY_PARAM_set1_host --path:src tests/test_tls_peer_name_missing_function.nim
 
 lint-nix:
     nixfmt --check flake.nix
 
 format: format-nim format-nix
 
+# `src/nim_everywhere/tls_peer_name.nim` is left out: it is kept byte for
+# byte the same as the copy other repositories carry.
 format-nim:
-    nimpretty src/nim_everywhere.nim src/nim_everywhere/*.nim tests/test_async_backend.nim tests/test_async_http.nim tests/test_fake_time.nim tests/test_platform_smoke.nim tests/test_time_facade.nim tests/test_microtask_scheduler.nim tests/test_on_complete_timing.nim tests/test_js_timer_cancel.nim
+    nimpretty src/nim_everywhere.nim $(ls src/nim_everywhere/*.nim | grep -v '/tls_peer_name\.nim$') tests/test_async_backend.nim tests/test_async_http.nim tests/test_fake_time.nim tests/test_platform_smoke.nim tests/test_time_facade.nim tests/test_microtask_scheduler.nim tests/test_on_complete_timing.nim tests/test_js_timer_cancel.nim
 
 format-nix:
     nixfmt flake.nix
