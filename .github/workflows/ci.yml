@@ -19,6 +19,16 @@ permissions:
   contents: read
 
 jobs:
+  # macOS arm64: temporary exception, runs on GitHub's hosted runner.
+  # Owner: promotions. Follow-up: the leg returns to our own runners when
+  # their capacity is back.
+  choose-macos:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: macos-26
+      fallback: '["self-hosted","macos","arm64"]'
+
   # The Linux ARM legs run on GitHub's hosted ubuntu-24.04-arm when this job
   # says so (a public repository always does, whatever the CI_RUNNER_MODE
   # variable says), and on our own [self-hosted, linux, arm64] if not. Our
@@ -37,7 +47,7 @@ jobs:
   # runs on every platform, so a job here would repeat the same suite.
   lint:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    needs: choose-linux-arm64
+    needs: [choose-linux-arm64, choose-macos]
     # Fresh process-scoped credentials also cover already-installed Nix.
     env:
       NIX_CONFIG: access-tokens = github.com=${{ github.token }}
@@ -50,7 +60,7 @@ jobs:
             [self-hosted, linux, arm64],
             [self-hosted, macos, arm64],
           ]
-    runs-on: ${{ contains(matrix.runner, 'linux') && contains(matrix.runner, 'arm64') && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runner }}
+    runs-on: ${{ contains(matrix.runner, 'macos') && fromJSON(needs.choose-macos.outputs.runs_on) || contains(matrix.runner, 'linux') && contains(matrix.runner, 'arm64') && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       # install-nix-action fails SILENTLY on the self-hosted eph-* classes: a Nix
@@ -76,7 +86,7 @@ jobs:
           path: lint.log
   nix-build:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    needs: choose-linux-arm64
+    needs: [choose-linux-arm64, choose-macos]
     # Fresh process-scoped credentials also cover already-installed Nix.
     env:
       NIX_CONFIG: access-tokens = github.com=${{ github.token }}
@@ -89,7 +99,7 @@ jobs:
             [self-hosted, linux, arm64],
             [self-hosted, macos, arm64],
           ]
-    runs-on: ${{ contains(matrix.runner, 'linux') && contains(matrix.runner, 'arm64') && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runner }}
+    runs-on: ${{ contains(matrix.runner, 'macos') && fromJSON(needs.choose-macos.outputs.runs_on) || contains(matrix.runner, 'linux') && contains(matrix.runner, 'arm64') && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       # install-nix-action fails SILENTLY on the self-hosted eph-* classes: a Nix
