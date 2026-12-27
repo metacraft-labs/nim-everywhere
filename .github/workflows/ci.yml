@@ -14,6 +14,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job here only reads this repository.
+permissions:
+  contents: read
+
 jobs:
   # The Linux ARM legs run on GitHub's hosted ubuntu-24.04-arm when this job
   # says so (a public repository always does, whatever the CI_RUNNER_MODE
