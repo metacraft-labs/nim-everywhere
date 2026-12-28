@@ -78,7 +78,7 @@
 ##   * JavaScript, run under node (``test-js``): ``test_backend_hook``,
 ##     ``test_platform_smoke``, ``test_async_http``, ``test_rs256``,
 ##     ``test_microtask_scheduler``, ``test_on_complete_timing``,
-##     ``test_js_timer_cancel``,
+##     ``test_js_timer_cancel``, ``test_js_with_timeout``,
 ##     ``test_tls_peer_name_without_ssl``. The recipe
 ##     runs ``nim js -r`` through ``tools/nim-js-test-gate.sh``; here one edge
 ##     compiles with ``-d:nodejs`` (what ``-r`` implies) and the next runs
@@ -223,7 +223,7 @@ const
     # test-js: run under node through the JS gate.
     "test_backend_hook", "test_platform_smoke", "test_async_http",
     "test_rs256", "test_microtask_scheduler", "test_on_complete_timing",
-    "test_js_timer_cancel",
+    "test_js_timer_cancel", "test_js_with_timeout",
     "test_tls_peer_name_without_ssl"]
 
 proc nativeLegs(): seq[NativeLeg] =
