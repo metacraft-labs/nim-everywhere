@@ -206,17 +206,20 @@ proc withTimeout*[T](fut: PlatformFuture[T]; ms: int): PlatformFuture[Option[T]]
   resolved[] = false
 
   when defined(js):
-    # JS path: build a Promise resolved by whichever onComplete fires
-    # first. asyncjs's `newPromise` exposes the resolver to us; we
-    # store both resolve and reject in let-bindings and route the
-    # input + deadline callbacks through them.
+    # JS path: build a Promise settled by whichever onComplete fires
+    # first. asyncjs's `newPromise` types only the resolve callback;
+    # the Promise constructor still passes reject as its second
+    # argument, which is the function that actually rejects this
+    # wrapper. Raising from a later callback does not.
     var resolveFn: proc(value: Option[T])
     var rejectFn: proc(reason: ref CatchableError)
-    let outFut = newPromise proc(resolve: proc(value: Option[T])) =
-      resolveFn = resolve
-    # asyncjs doesn't expose a typed reject in the same proc shape, so
-    # we synthesise rejection by raising — wrap that in a thrower.
-    rejectFn = proc(reason: ref CatchableError) = raise reason
+    var outFut: PlatformFuture[Option[T]]
+    {.emit: """
+      `outFut` = new Promise(function(resolve, reject) {
+        `resolveFn` = resolve;
+        `rejectFn` = reject;
+      });
+    """.}
   else:
     let outFut = newFuture[Option[T]]("nim-everywhere withTimeout")
 
@@ -234,9 +237,6 @@ proc withTimeout*[T](fut: PlatformFuture[T]; ms: int): PlatformFuture[Option[T]]
       if not resolved[]:
         resolved[] = true
         when defined(js):
-          # On JS, an exception thrown from the resolver body propagates
-          # into the Promise's reject path — that's how asyncjs surfaces
-          # failed completions.
           rejectFn(newException(CatchableError, msg))
         else:
           outFut.fail(newException(CatchableError, msg)))

@@ -64,6 +64,7 @@ test-js: test-browser-response test-browser-response-mutants test-http-projectio
     bash tools/nim-js-test-gate.sh --path:src tests/test_microtask_scheduler.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_on_complete_timing.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_js_timer_cancel.nim
+    bash tools/nim-js-test-gate.sh --path:src tests/test_js_with_timeout.nim
     bash tools/nim-js-test-gate.sh --path:src tests/test_tls_peer_name_without_ssl.nim
 
 # Async backend matrix — exercise async_compat + fake_time under each
@@ -208,7 +209,7 @@ format: format-nim format-nix
 # `src/nim_everywhere/tls_peer_name.nim` is left out: it is kept byte for
 # byte the same as the copy other repositories carry.
 format-nim:
-    nimpretty src/nim_everywhere.nim $(ls src/nim_everywhere/*.nim | grep -v '/tls_peer_name\.nim$') tests/test_async_backend.nim tests/test_async_http.nim tests/test_fake_time.nim tests/test_platform_smoke.nim tests/test_time_facade.nim tests/test_microtask_scheduler.nim tests/test_on_complete_timing.nim tests/test_js_timer_cancel.nim
+    nimpretty src/nim_everywhere.nim $(ls src/nim_everywhere/*.nim | grep -v '/tls_peer_name\.nim$') tests/test_async_backend.nim tests/test_async_http.nim tests/test_fake_time.nim tests/test_platform_smoke.nim tests/test_time_facade.nim tests/test_microtask_scheduler.nim tests/test_on_complete_timing.nim tests/test_js_timer_cancel.nim tests/test_js_with_timeout.nim
 
 format-nix:
     nixfmt flake.nix
