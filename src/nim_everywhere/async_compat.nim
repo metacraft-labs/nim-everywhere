@@ -86,6 +86,22 @@ when defined(js):
     {.emit: "`message` = `future`.__syncError;".}
     message
 
+  proc jsRejectionMessage(reason: Error): string =
+    ## Text of a Promise rejection. A host `Error` carries `message` as a
+    ## JS string. A Nim exception carries `m_type` and a Nim string
+    ## `message`. `onComplete` has to report either one.
+    if reason.isNil:
+      return ""
+    var isNim = false
+    {.emit: "`isNim` = !!(`reason` && `reason`.m_type);".}
+    if isNim:
+      var nimMsg: string
+      {.emit: "`nimMsg` = (`reason`.message || []);".}
+      return nimMsg
+    if reason.message.isNil:
+      return ""
+    $reason.message
+
 else:
   # ngx-isonim pumps std/asyncdispatch from its worker's event loop
   # (ngx-isonim/src/async_loop.nim), so its platform futures and timers use
@@ -372,7 +388,7 @@ proc onComplete*[T](future: PlatformFuture[T]; onSuccess: proc(value: T);
       pendingCallbacks.add(proc() = onError(message))
     else:
       proc success(value: T) = onSuccess(value)
-      proc failure(error: Error) = onError($error.message)
+      proc failure(error: Error) = onError(jsRejectionMessage(error))
       discard future.then(success, failure)
   else:
     when asyncBackend == "chronos":
@@ -432,7 +448,7 @@ proc onCompleteVoid*(future: PlatformFuture[void]; onSuccess: proc();
       pendingCallbacks.add(proc() = onError(message))
     else:
       proc success() = onSuccess()
-      proc failure(error: Error) = onError($error.message)
+      proc failure(error: Error) = onError(jsRejectionMessage(error))
       discard future.then(success, failure)
   else:
     when asyncBackend == "chronos":
