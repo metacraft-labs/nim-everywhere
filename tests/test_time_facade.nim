@@ -11,7 +11,7 @@
 ##   - scheduleEvery: periodic firing under fake time + cancel-stop.
 ##   - cancelTimer: idempotency + pre-firing cancellation.
 ##   - Real-time fall-through: scheduleAt fires after ~ms ms of real
-##     wall-clock when no fake context is installed (gated to backends
+##     (monotonic) time when no fake context is installed (gated to backends
 ##     with an event loop).
 ##
 ## Run via the Justfile matrix: `test-time-facade-{default,
@@ -21,7 +21,7 @@ import std/[monotimes, options, unittest]
 import nim_everywhere
 
 when asyncBackend in ["", "asyncdispatch", "chronos"]:
-  import std/times  # epochTime; only used by the real-wall-clock test below
+  import std/times  # Duration arithmetic and epochTime, for the real-time tests below
 
 # Helper: complete a fake-time-driven cascade through chronos's
 # `callSoon` deferral.
@@ -245,19 +245,31 @@ suite "NE-Time-M0: expanded time facade":
 
   test "real-time fall-through (no fake context installed)":
     # Without an installed fake context, scheduleAt(30) fires after
-    # ~30 ms of real wall-clock. Gated to backends with an event loop;
+    # ~30 ms of real time. Gated to backends with an event loop;
     # asyncBackend=none has no way to drive the future to completion.
+    #
+    # The delay is measured on the monotonic clock, the one both
+    # backends' timers run on (asyncdispatch's `sleepAsync` reads
+    # `getMonoTime`, chronos its `Moment`). The wall clock that
+    # `epochTime` reads is not the clock the timer waits on, and the two
+    # need not agree: over this 30 ms monotonic wait it once read 0.0 s,
+    # which its coarse Windows steps alone cannot produce, so the wall
+    # clock had stalled or been set back against the monotonic one.
+    # Read on the timers' own clock, the bounds below hold the facade to
+    # the same demand as before.
     when asyncBackend in ["", "asyncdispatch", "chronos"]:
+      proc secondsSince(t: MonoTime): float =
+        (getMonoTime() - t).inNanoseconds.float / 1e9
       var fired = false
       discard scheduleAt(30, proc() = fired = true)
-      let started = epochTime()
-      while not fired and (epochTime() - started) < 0.500:
+      let started = getMonoTime()
+      while not fired and secondsSince(started) < 0.500:
         # drain whatever the backend has ready; sleepFor under real
         # time funnels into the backend's poll loop. Under chronos
         # `poll()` may block until the next timer expires — that's
-        # how the wall-clock advances inside the loop.
+        # how time advances inside the loop.
         drainPlatformCallbacks()
-      let elapsed = epochTime() - started
+      let elapsed = secondsSince(started)
       check fired
       check elapsed >= 0.025   # tolerant lower bound
       check elapsed < 0.500    # tolerant upper bound
