@@ -28,16 +28,6 @@ permissions:
   contents: read
 
 jobs:
-  # macOS arm64: temporary exception, runs on GitHub's hosted runner.
-  # Owner: promotions. Follow-up: the leg returns to our own runners when
-  # their capacity is back.
-  choose-macos:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
-    with:
-      preferred: macos-26
-      fallback: '["self-hosted","macos","arm64"]'
-
   # The Linux ARM legs run on GitHub's hosted ubuntu-24.04-arm when this job
   # says so (a public repository always does, whatever the CI_RUNNER_MODE
   # variable says), and on our own [self-hosted, linux, arm64] if not. Our
@@ -68,7 +58,7 @@ jobs:
 
   reprobuild:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    needs: [choose-linux-arm64, choose-macos, choose-windows-arm64]
+    needs: [choose-linux-arm64, choose-windows-arm64]
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test
     strategy:
       fail-fast: false
@@ -82,6 +72,8 @@ jobs:
             runner: [self-hosted, linux, arm64]
           - os: macos
             arch: arm64
+            # Our own Mac: on GitHub's hosted Mac the pinned Reprobuild refuses an
+            # Xcode system-service lookup during the dev-env provider compile.
             runner: [self-hosted, macos, arm64]
           - os: windows
             arch: x64
@@ -89,7 +81,7 @@ jobs:
           - os: windows
             arch: arm64
             runner: [self-hosted, windows, arm64]
-    runs-on: ${{ contains(matrix.runner, 'macos') && fromJSON(needs.choose-macos.outputs.runs_on) || matrix.os == 'linux' && matrix.arch == 'arm64' && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.os == 'windows' && matrix.arch == 'arm64' && fromJSON(needs.choose-windows-arm64.outputs.runs_on) || matrix.runner }}
+    runs-on: ${{ matrix.os == 'linux' && matrix.arch == 'arm64' && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.os == 'windows' && matrix.arch == 'arm64' && fromJSON(needs.choose-windows-arm64.outputs.runs_on) || matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         env:
