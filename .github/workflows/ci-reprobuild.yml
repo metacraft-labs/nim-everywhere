@@ -52,9 +52,23 @@ jobs:
       preferred: ubuntu-24.04-arm
       fallback: '["self-hosted","linux","arm64"]'
 
+  # The Windows ARM64 leg runs on GitHub's hosted windows-11-arm when this
+  # job says so (a public repository always does), as io-mon's and gosti's
+  # do, and on our own [self-hosted, windows, arm64] if not. Our Windows
+  # ARM64 runner is paused. The leg is unchanged: x64 Nim and gcc under the
+  # host's x64 emulation, then the ARM SDK provider's stage-runner test.
+  # Owner: promotions. Follow-up: the leg returns to our own runner when it
+  # is back. No secret: the token is the automatic one, read-only.
+  choose-windows-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: windows-11-arm
+      fallback: '["self-hosted","windows","arm64"]'
+
   reprobuild:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    needs: [choose-linux-arm64, choose-macos]
+    needs: [choose-linux-arm64, choose-macos, choose-windows-arm64]
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test
     strategy:
       fail-fast: false
@@ -75,7 +89,7 @@ jobs:
           - os: windows
             arch: arm64
             runner: [self-hosted, windows, arm64]
-    runs-on: ${{ contains(matrix.runner, 'macos') && fromJSON(needs.choose-macos.outputs.runs_on) || matrix.os == 'linux' && matrix.arch == 'arm64' && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runner }}
+    runs-on: ${{ contains(matrix.runner, 'macos') && fromJSON(needs.choose-macos.outputs.runs_on) || matrix.os == 'linux' && matrix.arch == 'arm64' && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.os == 'windows' && matrix.arch == 'arm64' && fromJSON(needs.choose-windows-arm64.outputs.runs_on) || matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         env:
