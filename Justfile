@@ -277,3 +277,8 @@ test-native-nim-binding:
 # Linux without it: nix shell nixpkgs#powershell.
 test-arm-sdk-run-stage:
     pwsh -NoProfile -NonInteractive -File tests/test_windows_native_arm_sdk_run_stage.ps1
+
+# How the ARM SDK provider hashes one tracked entry of the owning source:
+# a symlink's target in Git's form, a regular file's bytes as they are.
+test-arm-sdk-source-entry:
+    pwsh -NoProfile -NonInteractive -File tests/test_windows_native_arm_sdk_source_entry.ps1

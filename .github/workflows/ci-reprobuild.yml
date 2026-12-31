@@ -205,6 +205,14 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -NonInteractive -File tests/test_windows_native_arm_sdk_run_stage.ps1
 
+      - name: Test how the ARM SDK provider hashes a source entry
+        # A symlink's target is compared in Git's form ("/"), a regular file's
+        # bytes as they are, and a different target still differs. Real
+        # symlinks in a temp dir only; no toolchain is fetched.
+        if: matrix.os == 'windows' && matrix.arch == 'arm64'
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File tests/test_windows_native_arm_sdk_source_entry.ps1
+
       - name: Provision genuine native Windows ARM compiler and frontend
         if: matrix.os == 'windows' && matrix.arch == 'arm64'
         shell: pwsh
