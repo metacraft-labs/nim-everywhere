@@ -141,3 +141,48 @@ suite "FakeAsyncContext":
     check ctx.scheduled.len == 0
     check realTimerCount() == realTimersBefore
     check elapsed < 1.0  # 1 s, a third of the 3 s 100 serial real waits take
+
+  test "schedule counts its delay from the current simulated time":
+    let ctx = newFakeAsyncContext()
+    ctx.advance(100)
+    var fired = false
+    ctx.schedule(10, proc() = fired = true)
+    ctx.advance(9)
+    check not fired
+    ctx.advance(1)
+    check fired
+    check ctx.now == 110
+
+  test "runPending fires what is due without moving the clock":
+    let ctx = newFakeAsyncContext()
+    var fired: seq[int] = @[]
+    ctx.schedule(0, proc() = fired.add 0)
+    ctx.schedule(1, proc() = fired.add 1)
+    ctx.runPending()
+    check fired == @[0]
+    check ctx.now == 0
+    check ctx.scheduled.len == 1
+
+  test "install and uninstall call the registered clock hooks with the context":
+    # The backend clock-injection wiring (`chronos_fake_clock`,
+    # `asyncdispatch_fake_clock`) relies on these two hooks being called
+    # from `install` / `uninstall`. Save and restore whatever a backend
+    # module registered.
+    let savedInstaller = clockHookInstaller
+    let savedUninstaller = clockHookUninstaller
+    defer:
+      clockHookInstaller = savedInstaller
+      clockHookUninstaller = savedUninstaller
+    let ctx = newFakeAsyncContext()
+    let log = new(seq[string])
+    clockHookInstaller = proc(c: FakeAsyncContext) {.gcsafe.} =
+      {.cast(gcsafe).}:
+        log[].add(if c == ctx: "install" else: "install:other")
+    clockHookUninstaller = proc(c: FakeAsyncContext) {.gcsafe.} =
+      {.cast(gcsafe).}:
+        log[].add(if c == ctx: "uninstall" else: "uninstall:other")
+    ctx.install()
+    check log[] == @["install"]
+    ctx.uninstall()
+    check log[] == @["install", "uninstall"]
+    check currentFakeContext() == nil

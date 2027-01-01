@@ -206,17 +206,20 @@ proc withTimeout*[T](fut: PlatformFuture[T]; ms: int): PlatformFuture[Option[T]]
   resolved[] = false
 
   when defined(js):
-    # JS path: build a Promise resolved by whichever onComplete fires
-    # first. asyncjs's `newPromise` exposes the resolver to us; we
-    # store both resolve and reject in let-bindings and route the
-    # input + deadline callbacks through them.
+    # JS path: build a Promise settled by whichever onComplete fires
+    # first. asyncjs's `newPromise` types only the resolve callback;
+    # the Promise constructor still passes reject as its second
+    # argument, which is the function that actually rejects this
+    # wrapper. Raising from a later callback does not.
     var resolveFn: proc(value: Option[T])
     var rejectFn: proc(reason: ref CatchableError)
-    let outFut = newPromise proc(resolve: proc(value: Option[T])) =
-      resolveFn = resolve
-    # asyncjs doesn't expose a typed reject in the same proc shape, so
-    # we synthesise rejection by raising — wrap that in a thrower.
-    rejectFn = proc(reason: ref CatchableError) = raise reason
+    var outFut: PlatformFuture[Option[T]]
+    {.emit: """
+      `outFut` = new Promise(function(resolve, reject) {
+        `resolveFn` = resolve;
+        `rejectFn` = reject;
+      });
+    """.}
   else:
     let outFut = newFuture[Option[T]]("nim-everywhere withTimeout")
 
@@ -234,9 +237,6 @@ proc withTimeout*[T](fut: PlatformFuture[T]; ms: int): PlatformFuture[Option[T]]
       if not resolved[]:
         resolved[] = true
         when defined(js):
-          # On JS, an exception thrown from the resolver body propagates
-          # into the Promise's reject path — that's how asyncjs surfaces
-          # failed completions.
           rejectFn(newException(CatchableError, msg))
         else:
           outFut.fail(newException(CatchableError, msg)))
@@ -272,7 +272,10 @@ when defined(js):
   # The browser's own primitives, called directly: a page that schedules a
   # timer or a microtask links neither a Promise nor std/asyncjs's callback
   # machinery (see "Size" in the documentation of `scheduleAtRaw`).
-  proc jsSetTimeout(cb: proc(); ms: int) {.importjs: "setTimeout(#, #)".}
+  type JsTimerId = ref object of JsRoot
+    ## What `setTimeout` returns: a number in browsers, an object in Node.
+  proc jsSetTimeout(cb: proc(); ms: int): JsTimerId {.importjs: "setTimeout(#, #)".}
+  proc jsClearTimeout(id: JsTimerId) {.importjs: "clearTimeout(#)".}
   proc jsQueueMicrotask(cb: proc()) {.importjs: "queueMicrotask(#)".}
 
 proc scheduleAtRaw*(access: RawBackendAccess; afterMs: int; cb: proc()): TimerHandle {.tags: [RawNondet].} =
@@ -281,7 +284,8 @@ proc scheduleAtRaw*(access: RawBackendAccess; afterMs: int; cb: proc()): TimerHa
   ## tick. Under real time, fires from the backend's own timer.
   ##
   ## Returns a `TimerHandle` callers can pass to `cancelTimer` to
-  ## prevent the firing.
+  ## prevent the firing. On JS that also clears the timer in the browser;
+  ## a native backend's sleep runs to its end and then does nothing.
   ##
   ## Under fake time we schedule directly on the FakeAsyncContext so
   ## firing happens *within* the same `advance(...)` call rather than
@@ -301,7 +305,11 @@ proc scheduleAtRaw*(access: RawBackendAccess; afterMs: int; cb: proc()): TimerHa
       fake.schedule(afterMs, run)
     else:
       when defined(js):
-        jsSetTimeout(run, afterMs)
+        # Cancelling has to reach the browser. The `cancelled` flag alone
+        # keeps `cb` from running, but the timer, and everything `cb` holds,
+        # would stay alive until it is due.
+        let id = jsSetTimeout(run, afterMs)
+        handle.cancelBackend = proc() = jsClearTimeout(id)
       else:
         let slept = sleepForRaw(rawBackendAccess, afterMs)
         slept.onCompleteVoid(

@@ -186,3 +186,20 @@ suite "onComplete timing":
       let o = runCase(rawAddCallbackCase)
       check o.noDispatcherBefore
       check o.ranAtAttach
+
+  test "callbacks on settled futures run in the order they were attached":
+    # Every backend delivers them in attach order: the std dispatcher's and
+    # chronos's run-soon queues and the JS arm's `pendingCallbacks` are FIFO,
+    # and `none` calls back inline.
+    let order = new(seq[string])
+    newCompletedFuture(1).onComplete(
+      proc(v: int) = order[].add("first"),
+      proc(m: string) = order[].add("first:error"))
+    newFailedFuture[int]("second").onComplete(
+      proc(v: int) = order[].add("second:value"),
+      proc(m: string) = order[].add(m))
+    newCompletedFuture().onComplete(
+      proc() = order[].add("third"),
+      proc(m: string) = order[].add("third:error"))
+    drainPlatformCallbacks()
+    check order[] == @["first", "second", "third"]

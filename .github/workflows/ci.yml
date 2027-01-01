@@ -14,10 +14,40 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Every job here only reads this repository.
+permissions:
+  contents: read
+
 jobs:
+  # macOS arm64: temporary exception, runs on GitHub's hosted runner.
+  # Owner: promotions. Follow-up: the leg returns to our own runners when
+  # their capacity is back.
+  choose-macos:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: macos-26
+      fallback: '["self-hosted","macos","arm64"]'
+
+  # The Linux ARM legs run on GitHub's hosted ubuntu-24.04-arm when this job
+  # says so (a public repository always does, whatever the CI_RUNNER_MODE
+  # variable says), and on our own [self-hosted, linux, arm64] if not. Our
+  # ARM runners were often unavailable, and a leg with no runner waits until
+  # the run is cancelled. These jobs hold no secret beyond the
+  # automatic token, and setup-nix drops binary caches a hosted runner cannot
+  # reach.
+  choose-linux-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: ubuntu-24.04-arm
+      fallback: '["self-hosted","linux","arm64"]'
+
   # No `just test` job: `just test` is `repro test`, which ci-reprobuild.yml
   # runs on every platform, so a job here would repeat the same suite.
   lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: [choose-linux-arm64, choose-macos]
     # Fresh process-scoped credentials also cover already-installed Nix.
     env:
       NIX_CONFIG: access-tokens = github.com=${{ github.token }}
@@ -30,7 +60,7 @@ jobs:
             [self-hosted, linux, arm64],
             [self-hosted, macos, arm64],
           ]
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ contains(matrix.runner, 'macos') && fromJSON(needs.choose-macos.outputs.runs_on) || contains(matrix.runner, 'linux') && contains(matrix.runner, 'arm64') && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       # install-nix-action fails SILENTLY on the self-hosted eph-* classes: a Nix
@@ -55,6 +85,8 @@ jobs:
           name: lint-log-${{ join(matrix.runner, '-') }}
           path: lint.log
   nix-build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: [choose-linux-arm64, choose-macos]
     # Fresh process-scoped credentials also cover already-installed Nix.
     env:
       NIX_CONFIG: access-tokens = github.com=${{ github.token }}
@@ -67,7 +99,7 @@ jobs:
             [self-hosted, linux, arm64],
             [self-hosted, macos, arm64],
           ]
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ contains(matrix.runner, 'macos') && fromJSON(needs.choose-macos.outputs.runs_on) || contains(matrix.runner, 'linux') && contains(matrix.runner, 'arm64') && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       # install-nix-action fails SILENTLY on the self-hosted eph-* classes: a Nix
@@ -82,6 +114,15 @@ jobs:
           nix-github-token: ${{ secrets.GITHUB_TOKEN }}
       # See the note on the lint step: without pipefail, `| tee` masks failure.
       - run: nix build .#default 2>&1 | tee nix-build.log
+        shell: bash
+      # The Justfile's `test-dev-shell`: entered from another repository the
+      # dev shell writes nothing there, and entered from a linked worktree it
+      # repairs a legacy relative core.hooksPath. Both run `nix develop`
+      # themselves, so they are not edges of `repro test`.
+      - name: Dev shell entry tests
+        run: |
+          bash tests/test_dev_shell_writes_nothing_elsewhere.sh
+          bash tests/test_dev_shell_linked_worktree.sh
         shell: bash
       - uses: actions/upload-artifact@v4
         if: always()

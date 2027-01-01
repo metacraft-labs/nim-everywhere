@@ -53,7 +53,14 @@
 ##     ``test_time_facade``, ``test_microtask_scheduler``,
 ##     ``test_on_complete_timing``. Plus ``test_rs256`` compiled with
 ##     ``-d:nimEverywhereCryptoLib=/nonexistent/libcrypto.so.3`` (a bad
-##     override must not turn verification off).
+##     override must not turn verification off). Plus
+##     ``test_tls_peer_name_without_ssl``, ``test_tls_peer_name`` with
+##     ``-d:ssl``, and ``test_tls_peer_name_missing_function`` once per
+##     OpenSSL function in ``tlsPeerNameDrops``
+##     (``-d:tlsPeerNameDrop=<function>``). Compiled for Windows ARM64,
+##     these seven report their cases as NOT RUN (skipped), because
+##     Reprobuild's openssl package has no build for it yet; the test
+##     programs decide that themselves (``tests/openssl_not_run.nim``).
 ##   * Native ``-d:asyncBackend=`` matrix (``test-async-*``,
 ##     ``test-time-facade-*``): ``asyncdispatch`` and ``none`` run
 ##     ``test_async_backend``, ``test_fake_time``, ``test_async_http``,
@@ -73,7 +80,9 @@
 ##     ``-d:nodejs``).
 ##   * JavaScript, run under node (``test-js``): ``test_backend_hook``,
 ##     ``test_platform_smoke``, ``test_async_http``, ``test_rs256``,
-##     ``test_microtask_scheduler``, ``test_on_complete_timing``. The recipe
+##     ``test_microtask_scheduler``, ``test_on_complete_timing``,
+##     ``test_js_timer_cancel``, ``test_js_with_timeout``,
+##     ``test_tls_peer_name_without_ssl``. The recipe
 ##     runs ``nim js -r`` through ``tools/nim-js-test-gate.sh``; here one edge
 ##     compiles with ``-d:nodejs`` (what ``-r`` implies) and the next runs
 ##     ``node`` through ``tools/js-test-gate.sh``, the same verdict rules
@@ -186,7 +195,13 @@ const
     "test_backend_hook", "test_platform_smoke", "test_async_http",
     "test_nimcache_is_worktree_local", "test_rs256", "test_async_backend",
     "test_fake_time", "test_time_facade", "test_microtask_scheduler",
-    "test_on_complete_timing"]
+    "test_on_complete_timing", "test_tls_peer_name_without_ssl"]
+  tlsPeerNameDrops = [
+    # test-native: `tls_peer_name` refuses, instead of skipping the name
+    # check, when OpenSSL lacks a function it needs. One build per function.
+    "X509_VERIFY_PARAM_set1_host", "X509_VERIFY_PARAM_set_hostflags",
+    "X509_VERIFY_PARAM_set1_ip_asc", "CRYPTO_get_ex_new_index",
+    "SSL_CTX_get0_param", "SSL_get0_param"]
   asyncdispatchStems = [
     # test-async-asyncdispatch, test-time-facade-asyncdispatch.
     "test_async_backend", "test_fake_time", "test_async_http",
@@ -210,7 +225,9 @@ const
   jsNodeTestStems = [
     # test-js: run under node through the JS gate.
     "test_backend_hook", "test_platform_smoke", "test_async_http",
-    "test_rs256", "test_microtask_scheduler", "test_on_complete_timing"]
+    "test_rs256", "test_microtask_scheduler", "test_on_complete_timing",
+    "test_js_timer_cancel", "test_js_with_timeout",
+    "test_tls_peer_name_without_ssl"]
 
 proc nativeLegs(): seq[NativeLeg] =
   for stem in defaultBackendStems:
@@ -220,6 +237,11 @@ proc nativeLegs(): seq[NativeLeg] =
   # fallback.
   result.add(NativeLeg(stem: "test_rs256", variant: "crypto-override",
     defines: @["nimEverywhereCryptoLib=/nonexistent/libcrypto.so.3"]))
+  # test-native: `tls_peer_name` is built only with `-d:ssl`.
+  result.add(NativeLeg(stem: "test_tls_peer_name", defines: @["ssl"]))
+  for fn in tlsPeerNameDrops:
+    result.add(NativeLeg(stem: "test_tls_peer_name_missing_function",
+      variant: "drop-" & fn, defines: @["ssl", "tlsPeerNameDrop=" & fn]))
   for stem in asyncdispatchStems:
     result.add(backendLeg(stem, "asyncdispatch"))
   for stem in noneBackendStems:
@@ -301,7 +323,8 @@ package nim_everywhere:
     "bash >=4"
     "sh"
     # ``rs256`` loads libcrypto at run time by its soname, and its test
-    # requires it on Linux. Naming ``openssl`` on those run edges puts the
+    # requires it on Linux; the ``tls_peer_name`` tests link and load
+    # libssl and libcrypto. Naming ``openssl`` on those run edges puts the
     # package's library directory on their loader path. (``nim c -r`` used
     # to find it only because the nixpkgs ``nim`` wrapper exports openssl's
     # ``lib`` on ``LD_LIBRARY_PATH`` to the program it runs.)
@@ -351,6 +374,12 @@ package nim_everywhere:
         appendRegisteredActionToolIdentityRefs(executeEdge.id, ["nim"])
       if source == "tests/test_rs256.nim":
         # The libcrypto ``rs256`` dlopens (see ``uses:``).
+        appendRegisteredActionToolIdentityRefs(executeEdge.id, ["openssl"])
+      if "ssl" in defines:
+        # ``-d:ssl`` links libssl and libcrypto, and ``tls_peer_name`` also
+        # loads them at run time (see ``uses:``): both edges name the
+        # package.
+        appendRegisteredActionToolIdentityRefs(edge.action.id, ["openssl"])
         appendRegisteredActionToolIdentityRefs(executeEdge.id, ["openssl"])
       executeActions.add(executeEdge)
 

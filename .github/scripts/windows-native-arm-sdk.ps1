@@ -17,6 +17,43 @@ function Metadata-Git([string[]]$arguments) {
   $child=[Diagnostics.Process]::Start($info);$stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.ReadToEndAsync();$child.WaitForExit()
   try {if ($child.ExitCode -ne 0) {throw ('Owning metadata Git failed: '+$stderr.Result)};return $stdout.Result} finally {$child.Dispose()}
 }
+# The bytes Git hashes for one tracked entry, read from the working tree.
+# A symlink's blob is its target as Git records it, with "/" separators
+# (https://git-scm.com/docs/git-config#Documentation/git-config.txt-coresymlinks).
+# Git for Windows writes a symlink's target with "\" separators when it creates
+# the link and turns them back into "/" when it reads it, so the target .NET
+# reports (LinkTarget) is compared in Git's form: "\" becomes "/". Only a
+# symlink's target is rewritten. A regular file's bytes are hashed exactly as
+# they are, including a mode-120000 entry checked out as a plain file
+# (core.symlinks=false), and a target that names another path still differs.
+# The leading comma returns the byte[] whole; without it the pipeline unrolls
+# it into object[], which [Security.Cryptography.SHA256]::HashData refuses.
+function Git-Link-Target-Bytes([string]$linkTarget) { ,[Text.Encoding]::UTF8.GetBytes($linkTarget.Replace('\','/')) }
+function Git-Blob-OID([byte[]]$bytes) {
+  $header=[Text.Encoding]::UTF8.GetBytes('blob '+$bytes.Length+[char]0)
+  $blob=[byte[]]::new($header.Length+$bytes.Length);[Array]::Copy($header,$blob,$header.Length);[Array]::Copy($bytes,0,$blob,$header.Length,$bytes.Length)
+  [Convert]::ToHexString([Security.Cryptography.SHA1]::HashData($blob)).ToLowerInvariant()
+}
+# Refuses an entry whose working-tree bytes do not hash to the blob Git pins
+# for it, naming both object ids.
+function Assert-Pinned-Blob([string]$name,[string]$oid,[byte[]]$bytes) {
+  $actualOID=Git-Blob-OID $bytes
+  if($actualOID -ne $oid){throw ('Physical source differs from pinned blob: '+$name+' (pinned '+$oid+', found '+$actualOID+')')}
+}
+# Returns the entry's item, the bytes to hash and its kind: 'link' for a real
+# symlink, 'file' for a regular file, 'regular-file-link' for a mode-120000
+# entry checked out as a plain file (the caller checks core.symlinks for it).
+function Source-Entry-Bytes([string]$path,[string]$mode) {
+  $item=Get-Item -LiteralPath $path -Force
+  if($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    if($mode -ne '120000' -or $null -eq $item.LinkTarget){throw 'Unexpected source reparse point'}
+    return @{item=$item;bytes=(Git-Link-Target-Bytes ([string]$item.LinkTarget));kind='link'}
+  }
+  if($item.PSIsContainer){throw 'Tracked file replaced by directory'}
+  if($mode -notin @('100644','100755','120000')){throw 'Unknown source mode'}
+  $kind=if($mode -eq '120000'){'regular-file-link'}else{'file'}
+  return @{item=$item;bytes=[IO.File]::ReadAllBytes($path);kind=$kind}
+}
 function Source-State {
   if (-not [IO.Path]::IsPathFullyQualified($SourceRoot)) {throw 'Owning root is not absolute'}
   $canonical=[IO.Path]::GetFullPath($SourceRoot).TrimEnd('\','/')
@@ -34,18 +71,9 @@ function Source-State {
     if($row -notmatch '^([0-9]{6}) ([0-9a-f]{40}) 0\t(.*)$'){throw 'Unknown index entry'}
     $mode=$Matches[1];$oid=$Matches[2];$name=$Matches[3]
     if($name.StartsWith('"')){throw 'Quoted source pathname requires explicit qualification'}
-    $path=Join-Path $SourceRoot $name;$item=Get-Item -LiteralPath $path -Force
-    if($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-      if($mode -ne '120000' -or $null -eq $item.LinkTarget){throw 'Unexpected source reparse point'}
-      $bytes=[Text.Encoding]::UTF8.GetBytes([string]$item.LinkTarget);$kind='link'
-    } elseif($item.PSIsContainer){throw 'Tracked file replaced by directory'}
-    else {$bytes=[IO.File]::ReadAllBytes($path);$kind='file';if($mode -notin @('100644','100755','120000')){throw 'Unknown source mode'}
-      if($mode -eq '120000'){if((Metadata-Git @('config','--bool','--get','core.symlinks')).Trim() -ne 'false'){throw 'Undeclared regular-file symlink representation'};$kind='declared-core-symlinks-false-link-bytes'}
-    }
-    $header=[Text.Encoding]::UTF8.GetBytes('blob '+$bytes.Length+[char]0)
-    $blob=[byte[]]::new($header.Length+$bytes.Length);[Array]::Copy($header,$blob,$header.Length);[Array]::Copy($bytes,0,$blob,$header.Length,$bytes.Length)
-    $actualOID=[Convert]::ToHexString([Security.Cryptography.SHA1]::HashData($blob)).ToLowerInvariant()
-    if($actualOID -ne $oid){throw ('Physical source differs from pinned blob: '+$name)}
+    $path=Join-Path $SourceRoot $name;$entry=Source-Entry-Bytes $path $mode;$item=$entry.item;$bytes=$entry.bytes;$kind=$entry.kind
+    if($kind -eq 'regular-file-link'){if((Metadata-Git @('config','--bool','--get','core.symlinks')).Trim() -ne 'false'){throw 'Undeclared regular-file symlink representation'};$kind='declared-core-symlinks-false-link-bytes'}
+    Assert-Pinned-Blob $name $oid $bytes
     $files += [ordered]@{name=$name;mode=$mode;oid=$oid;kind=$kind;attributes=[int]$item.Attributes;length=$bytes.Length;sha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))}
   }
   [ordered]@{root=$canonical;head=$head;tree=$tree;index=$index;files=$files} | ConvertTo-Json -Depth 7 -Compress
@@ -174,7 +202,9 @@ function Run-Stage([string]$label,[string]$exe,[string[]]$arguments) {
     $row.birthUTC=$child.StartTime.ToUniversalTime().Ticks;Save-Stage
     $outCopy=$child.StandardOutput.BaseStream.CopyToAsync($out);$errCopy=$child.StandardError.BaseStream.CopyToAsync($err)
     $child.WaitForExit();$row.exit=$child.ExitCode;$row.terminal=$true;Save-Stage
-    $outCopy.GetAwaiter().GetResult();$errCopy.GetAwaiter().GetResult();$out.Flush($true);$err.Flush($true)
+    # GetResult() returns a VoidTaskResult on .NET; discard it so the stage's stdout below stays the function's only output
+    # (callers .Trim() and -match it as one string).
+    $null=$outCopy.GetAwaiter().GetResult();$null=$errCopy.GetAwaiter().GetResult();$out.Flush($true);$err.Flush($true)
     $out.Dispose();$out=$null;$err.Dispose();$err=$null
     $row.stdoutSHA=Hash-File $outPath;$row.stderrSHA=Hash-File $errPath;Save-Stage
     $row.imageAfterSHA=Hash-File $exe;Save-Stage

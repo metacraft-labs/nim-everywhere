@@ -22,8 +22,43 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Read-only: the job only reads public repositories, and the automatic token
+# it hands to setup-nix needs nothing more.
+permissions:
+  contents: read
+
 jobs:
+  # The Linux ARM legs run on GitHub's hosted ubuntu-24.04-arm when this job
+  # says so (a public repository always does, whatever the CI_RUNNER_MODE
+  # variable says), and on our own [self-hosted, linux, arm64] if not. Our
+  # ARM runners were often unavailable, and a leg with no runner waits until
+  # the run is cancelled. The job holds no secret: its token
+  # is the automatic one, read-only. On a hosted runner setup-dev-env builds
+  # Reprobuild from source, since there is no prebuilt Linux ARM engine.
+  choose-linux-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: ubuntu-24.04-arm
+      fallback: '["self-hosted","linux","arm64"]'
+
+  # The Windows ARM64 leg runs on GitHub's hosted windows-11-arm when this
+  # job says so (a public repository always does), as io-mon's and gosti's
+  # do, and on our own [self-hosted, windows, arm64] if not. Our Windows
+  # ARM64 runner is paused. The leg is unchanged: x64 Nim and gcc under the
+  # host's x64 emulation, then the ARM SDK provider's stage-runner test.
+  # Owner: promotions. Follow-up: the leg returns to our own runner when it
+  # is back. No secret: the token is the automatic one, read-only.
+  choose-windows-arm64:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: windows-11-arm
+      fallback: '["self-hosted","windows","arm64"]'
+
   reprobuild:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: [choose-linux-arm64, choose-windows-arm64]
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test
     strategy:
       fail-fast: false
@@ -37,6 +72,8 @@ jobs:
             runner: [self-hosted, linux, arm64]
           - os: macos
             arch: arm64
+            # Our own Mac: on GitHub's hosted Mac the pinned Reprobuild refuses an
+            # Xcode system-service lookup during the dev-env provider compile.
             runner: [self-hosted, macos, arm64]
           - os: windows
             arch: x64
@@ -44,34 +81,19 @@ jobs:
           - os: windows
             arch: arm64
             runner: [self-hosted, windows, arm64]
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.os == 'linux' && matrix.arch == 'arm64' && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.os == 'windows' && matrix.arch == 'arm64' && fromJSON(needs.choose-windows-arm64.outputs.runs_on) || matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         env:
           GIT_CONFIG_PARAMETERS: ${{ env.GIT_CONFIG_PARAMETERS != '' && format('{0} ', env.GIT_CONFIG_PARAMETERS) || '' }}'core.autocrlf'='false' 'core.eol'='lf' 'core.attributesfile'=''
 
-      # Mint a GitHub App installation token via the CI Token Provider
-      # app so the reprobuild flake/sibling steps can clone private
-      # metacraft-labs repos (codetracer-native-recorder, runquota,
-      # repo-workspaces, etc.).  GitHub free plan restricts org-level
-      # secrets with visibility ALL from being readable in private repos,
-      # so we mint per-run tokens from the app secrets stored at repo
-      # level (CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY).
-      # Minted before the sibling clones so the workspace-lock manifest
-      # checkout (private metacraft-manifests) can authenticate.
-      - name: Mint installation token for cross-repo sibling clones
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Install Nix for the declared platform shell
         if: runner.os != 'Windows'
         uses: metacraft-labs/metacraft-github-actions/setup-nix@dev
         with:
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          # The automatic token, read-only (see `permissions:`): every
+          # repository this job reads is public, so no App token is minted.
+          gh-token: ${{ github.token }}
 
       - name: Expose the declared non-SIP shell
         if: runner.os != 'Windows'
@@ -89,20 +111,30 @@ jobs:
         # (none for this pure-leaf library) at the
         # workspace-lock-pinned revisions before materialising the env.
         id: dev-env
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        # Pinned by full commit, and given no GitHub token and no App key:
+        # every repository this job reads answers an anonymous read.
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@34504b1dd1d8f5d67dee2c3c24026960e754d591
         env:
           WINDOWS_DIY_ARCH_OVERRIDE: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'x64' || '' }}
         with:
           env-flavor: reprobuild
-          # The Reprobuild engine is the fleet pin, the action's default:
-          # `pins/reprobuild.json` in metacraft-labs/metacraft-github-actions,
-          # built against the bootstrap libraries that pinned revision locks
-          # (Windows ARM64 as x64 under emulation), so CI runs the engine the
-          # fleet runs. tests/test_ci_engine_reads_committed_lock.py checks that
-          # this engine reads the committed v3 lock and refuses an override.
-          gh-token: ${{ steps.ci_token.outputs.token }}
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          # The Reprobuild engine is the one `pins/reprobuild.json` names at
+          # the action commit pinned above, the action's default, built
+          # against the bootstrap libraries that pinned revision locks
+          # (Windows ARM64 as x64 under emulation). Moving the action pin
+          # moves the engine. tests/test_ci_engine_reads_committed_lock.py
+          # checks that this engine reads the committed v3 lock and refuses
+          # an override.
+          #
+          # When no prebuilt bundle exists for that engine, the action builds
+          # it from source. On Windows that build's environment (everything
+          # env.ps1 sets: x64 Nim, gcc and OpenSSL) is kept out of later
+          # steps, as with the prerelease bundle: the Windows repro build/test
+          # steps below rely on nothing but repro putting a nim or an openssl
+          # on PATH. On Linux and macOS it is exported, the default: a source
+          # engine there finds the library sources its commit pins only
+          # through that environment.
+          export-build-env: ${{ runner.os == 'Windows' && 'false' || 'true' }}
 
       - name: Verify CI engine reads the committed lock
         # The reader is compiled from the engine's own source revision. A
@@ -125,8 +157,9 @@ jobs:
           # python3 is not on its PATH ("cannot execute python3"), yet the test
           # needs the environment's nim and gcc. Hand dev-exec an absolute
           # interpreter: the source bootstrap exports a rooted one as
-          # REPROBUILD_BOOTSTRAP_PYTHON; a release install leaves it unset and
-          # the runner's own python3 is used.
+          # REPROBUILD_BOOTSTRAP_PYTHON; a release install, and a Windows source
+          # build (whose environment setup-dev-env does not export here), leave
+          # it unset and the runner's own python3 is used.
           python_exe="${REPROBUILD_BOOTSTRAP_PYTHON:-$(command -v python3 || true)}"
           : "${python_exe:?no python3: neither REPROBUILD_BOOTSTRAP_PYTHON nor python3 on PATH}"
           dev-exec "$python_exe" tests/test_ci_engine_reads_committed_lock.py --reprobuild "$source_root" --revision "${REPRO_COMMIT}"
@@ -164,6 +197,22 @@ jobs:
           REPRO_ORIGIN: ${{ steps.dev-env.outputs.repro-origin }}
         run: ./.github/scripts/windows-native-compiler-sdk.ps1
 
+      - name: Test the ARM SDK provider's stage runner
+        # Run-Stage of windows-native-arm-sdk.ps1, on its own: a stage must
+        # return its stdout as one string (the provider .Trim()s it) and a
+        # failing stage must throw. A temp dir only; no toolchain is fetched.
+        if: matrix.os == 'windows' && matrix.arch == 'arm64'
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File tests/test_windows_native_arm_sdk_run_stage.ps1
+
+      - name: Test how the ARM SDK provider hashes a source entry
+        # A symlink's target is compared in Git's form ("/"), a regular file's
+        # bytes as they are, and a different target still differs. Real
+        # symlinks in a temp dir only; no toolchain is fetched.
+        if: matrix.os == 'windows' && matrix.arch == 'arm64'
+        shell: pwsh
+        run: pwsh -NoProfile -NonInteractive -File tests/test_windows_native_arm_sdk_source_entry.ps1
+
       - name: Provision genuine native Windows ARM compiler and frontend
         if: matrix.os == 'windows' && matrix.arch == 'arm64'
         shell: pwsh
@@ -187,13 +236,6 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/setup-native-node.ps1
 
-      - name: Refresh authentication before repro build
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: repro build
         # Builds every collection in `repro.nim` except the test, bench and
         # lint ones: the test binaries and the JavaScript outputs.
@@ -202,13 +244,15 @@ jobs:
         # through Nix. Windows has no Nix, so it runs in path mode, and on
         # the x64 leg the declared Nim and OpenSSL are realized by repro
         # itself: setup-dev-env installs the pinned engine as its prerelease
-        # bundle, which exports no toolchain, so nothing else puts a `nim` or
-        # an `openssl` on PATH (the old engine source build's env.ps1 used to
+        # bundle, or builds it from source without exporting that build's
+        # environment (export-build-env above), so no toolchain comes with it
+        # and nothing else puts a `nim` or an `openssl` on PATH (a source
+        # build's env.ps1, when it was exported, used to
         # export OpenSSL 3.6.3). `--tool-provisioning-for=nim=tarball` makes
         # repro acquire the nim package's windows-x64 tarball arm, the
         # identity that bind-selected-native-nim.ps1 reviews after
-        # `repro test`. The overrides name nim (and, on `repro test`,
-        # openssl and rm, see there) only: `nimEverywhereNode` has a Nix arm
+        # `repro test`. The overrides name nim and openssl (and, on
+        # `repro test`, rm, see there) only: `nimEverywhereNode` has a Nix arm
         # and no tarball, so `node` must keep coming from PATH (the Node the
         # step above publishes). They are flags on the x64 leg and not a
         # `repro-tool-provisioning.toml` table because the engine picks that
@@ -216,33 +260,29 @@ jobs:
         # engine under emulation, so an `x86_64-windows` table would apply
         # there too.
         #
-        # This step passes no openssl override, and `repro test` does: the
-        # engine refuses a `--tool-provisioning-for=<pkg>=...` that names a
+        # The x64 leg also passes `--tool-provisioning-for=openssl=tarball`
+        # here: the `-d:ssl` test builds (`test_tls_peer_name` and its
+        # `-missing_function` variants) name `openssl` on their compile
+        # edges, and `repro build` selects them, so without the override path
+        # mode would look for an `openssl` on PATH, where nothing puts one.
+        # The arm64 leg passes none: path mode finds the `openssl` GitHub's
+        # windows-11-arm image puts on PATH, and the seven test programs,
+        # compiled for ARM64, link no OpenSSL and report their cases as not
+        # run (`tests/openssl_not_run.nim`). The `rm` override of `repro
+        # test` stays off this step: the engine refuses an override for a
         # package no `uses:` entry of the selected targets references, and
-        # openssl is referenced only by the `rs256` test's execute edge in
-        # `repro.nim`, which `repro build` does not select. The same rule
-        # keeps the `rm` override of `repro test` off this step: only the
-        # test collection's script edges name `rm`, and the build selects
-        # none of them.
-        run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball' || '' }}
-
-      - name: Refresh authentication before repro test
-        uses: metacraft-labs/metacraft-github-actions/refresh-build-auth@dev
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
+        # only the test collection's script edges name `rm`.
+        run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball --tool-provisioning-for=openssl=tarball' || '' }}
 
       - name: repro test
         # Materialises the `test` collection, with the same per-leg
         # provisioning as `repro build` (see there for why), plus, on the
         # windows-x64 leg, `--tool-provisioning-for=openssl=tarball`: it makes
         # repro acquire the stdlib openssl package's conda-forge win-64 arm,
-        # which supplies the libcrypto `rs256` loads (`repro.nim` names
-        # `openssl` on that test's execute edge, which puts the package's bin
-        # dir, home of libcrypto-3-x64.dll, on the edge's PATH). Only this
-        # step may pass it: `repro build` selects no target that references
-        # openssl, and the engine refuses the override there.
+        # which supplies the libcrypto `rs256` and the `-d:ssl` tests load
+        # (`repro.nim` names `openssl` on those execute edges, which puts the
+        # package's bin dir, home of libcrypto-3-x64.dll, on the edge's PATH).
+        # `repro build` passes it too (see there).
         #
         # The windows-x64 leg also passes `--tool-provisioning-for=rm=tarball`.
         # The engine gives every package whose `build:` body calls `shell`
@@ -253,8 +293,9 @@ jobs:
         # `sh` and `rm` (`withTools` in `repro.nim`), so path mode must
         # resolve both. `sh` is PortableGit's `bin\sh.exe`, but `rm` lives in
         # PortableGit's `usr\bin`, which is not on the runner's PATH, and the
-        # prerelease engine bundle exports no toolchain, so path mode refuses
-        # it ("rm requested by uses "rm" was not found in PATH"). The
+        # engine install exports no toolchain (see export-build-env above), so
+        # path mode refuses it ("rm requested by uses "rm" was not found in
+        # PATH"). The
         # override makes repro realize `rm` from its stdlib package's
         # windows-x86_64 tarball arm, a view of the pinned PortableGit
         # 2.54.0 archive (`usr/bin/rm.exe`).

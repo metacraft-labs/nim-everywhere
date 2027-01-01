@@ -26,7 +26,9 @@ repos:
         pass_filenames: false
 CONFIG
 git -C "$SCRATCH/main" add flake.nix .pre-commit-config.yaml
-git -C "$SCRATCH/main" -c core.hooksPath=/dev/null -c user.name=Test -c user.email=test@example.invalid commit -qm fixture
+# Scratch commits are made without a signature: a host whose Git config asks
+# for signed commits has no key for them.
+git -C "$SCRATCH/main" -c core.hooksPath=/dev/null -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm fixture
 git -C "$SCRATCH/main" -c core.hooksPath=/dev/null worktree add -q --detach "$SCRATCH/linked"
 common_hooks="$(git -C "$SCRATCH/main" rev-parse --path-format=absolute --git-common-dir)/hooks"
 config_before="$(git -C "$SCRATCH/main" hash-object .pre-commit-config.yaml)"
@@ -45,7 +47,7 @@ assert_hook_runs() {
     && [ ! -L "$dir/.pre-commit-config.yaml" ] \
     || fail "the committed config changed"
   rm -f "$dir/hook-ran"
-  git -C "$dir" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m receipt \
+  git -C "$dir" -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m receipt \
     || fail "the installed hook failed"
   [ "$(cat "$dir/hook-ran")" = invoked ] || fail "the installed hook did not execute the committed config"
 }

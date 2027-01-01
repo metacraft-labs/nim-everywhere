@@ -25,7 +25,9 @@ trap 'rm -rf "$SCRATCH"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 git -C "$SCRATCH" init -q
-git -C "$SCRATCH" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+# Scratch commits are made without a signature: a host whose Git config asks
+# for signed commits has no key for them.
+git -C "$SCRATCH" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
 mkdir -p "$SCRATCH/sub"
 hooks_before="$(ls "$SCRATCH/.git/hooks")"
 
