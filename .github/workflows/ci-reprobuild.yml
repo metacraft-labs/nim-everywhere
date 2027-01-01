@@ -251,8 +251,8 @@ jobs:
         # export OpenSSL 3.6.3). `--tool-provisioning-for=nim=tarball` makes
         # repro acquire the nim package's windows-x64 tarball arm, the
         # identity that bind-selected-native-nim.ps1 reviews after
-        # `repro test`. The overrides name nim (and, on `repro test`,
-        # openssl and rm, see there) only: `nimEverywhereNode` has a Nix arm
+        # `repro test`. The overrides name nim and openssl (and, on
+        # `repro test`, rm, see there) only: `nimEverywhereNode` has a Nix arm
         # and no tarball, so `node` must keep coming from PATH (the Node the
         # step above publishes). They are flags on the x64 leg and not a
         # `repro-tool-provisioning.toml` table because the engine picks that
@@ -260,26 +260,29 @@ jobs:
         # engine under emulation, so an `x86_64-windows` table would apply
         # there too.
         #
-        # This step passes no openssl override, and `repro test` does: the
-        # engine refuses a `--tool-provisioning-for=<pkg>=...` that names a
+        # The x64 leg also passes `--tool-provisioning-for=openssl=tarball`
+        # here: the `-d:ssl` test builds (`test_tls_peer_name` and its
+        # `-missing_function` variants) name `openssl` on their compile
+        # edges, and `repro build` selects them, so without the override path
+        # mode would look for an `openssl` on PATH, where nothing puts one.
+        # The arm64 leg passes none: path mode finds the `openssl` GitHub's
+        # windows-11-arm image puts on PATH, and the seven test programs,
+        # compiled for ARM64, link no OpenSSL and report their cases as not
+        # run (`tests/openssl_not_run.nim`). The `rm` override of `repro
+        # test` stays off this step: the engine refuses an override for a
         # package no `uses:` entry of the selected targets references, and
-        # openssl is referenced only by the `rs256` test's execute edge in
-        # `repro.nim`, which `repro build` does not select. The same rule
-        # keeps the `rm` override of `repro test` off this step: only the
-        # test collection's script edges name `rm`, and the build selects
-        # none of them.
-        run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball' || '' }}
+        # only the test collection's script edges name `rm`.
+        run: dev-exec repro build ${{ runner.os != 'Windows' && '--tool-provisioning=nix' || matrix.arch == 'x64' && '--tool-provisioning-for=nim=tarball --tool-provisioning-for=openssl=tarball' || '' }}
 
       - name: repro test
         # Materialises the `test` collection, with the same per-leg
         # provisioning as `repro build` (see there for why), plus, on the
         # windows-x64 leg, `--tool-provisioning-for=openssl=tarball`: it makes
         # repro acquire the stdlib openssl package's conda-forge win-64 arm,
-        # which supplies the libcrypto `rs256` loads (`repro.nim` names
-        # `openssl` on that test's execute edge, which puts the package's bin
-        # dir, home of libcrypto-3-x64.dll, on the edge's PATH). Only this
-        # step may pass it: `repro build` selects no target that references
-        # openssl, and the engine refuses the override there.
+        # which supplies the libcrypto `rs256` and the `-d:ssl` tests load
+        # (`repro.nim` names `openssl` on those execute edges, which puts the
+        # package's bin dir, home of libcrypto-3-x64.dll, on the edge's PATH).
+        # `repro build` passes it too (see there).
         #
         # The windows-x64 leg also passes `--tool-provisioning-for=rm=tarball`.
         # The engine gives every package whose `build:` body calls `shell`
