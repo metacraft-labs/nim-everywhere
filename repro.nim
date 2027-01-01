@@ -57,7 +57,10 @@
 ##     ``test_tls_peer_name_without_ssl``, ``test_tls_peer_name`` with
 ##     ``-d:ssl``, and ``test_tls_peer_name_missing_function`` once per
 ##     OpenSSL function in ``tlsPeerNameDrops``
-##     (``-d:tlsPeerNameDrop=<function>``).
+##     (``-d:tlsPeerNameDrop=<function>``). Compiled for Windows ARM64,
+##     these seven report their cases as NOT RUN (skipped), because
+##     Reprobuild's openssl package has no build for it yet; the test
+##     programs decide that themselves (``tests/openssl_not_run.nim``).
 ##   * Native ``-d:asyncBackend=`` matrix (``test-async-*``,
 ##     ``test-time-facade-*``): ``asyncdispatch`` and ``none`` run
 ##     ``test_async_backend``, ``test_fake_time``, ``test_async_http``,
